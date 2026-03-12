@@ -1,0 +1,94 @@
+import uuid
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_db_session
+from app.schemas.artifact import ArtifactCreate, ArtifactResponse
+from app.schemas.execution import (
+    NextTaskRequest,
+    NextTaskResponse,
+    TaskBlockRequest,
+    TaskCompleteRequest,
+    TaskContextResponse,
+    TaskFailRequest,
+    TaskFinalizeResponse,
+)
+from app.schemas.log import LogCreate, LogResponse
+from app.schemas.task import TaskResponse
+from app.services.execution_service import ExecutionService
+
+
+router = APIRouter(tags=["execution"])
+
+
+@router.post("/executor/next-task", response_model=NextTaskResponse)
+def next_task(
+    payload: NextTaskRequest,
+    db: Session = Depends(get_db_session),
+) -> NextTaskResponse:
+    task, lease_until = ExecutionService(db).lease_next_task(payload.agent_id)
+    if task is None:
+        return NextTaskResponse()
+    return NextTaskResponse(task_id=task.id, lease_until=lease_until)
+
+
+@router.get("/tasks/{task_id}/context", response_model=TaskContextResponse)
+def get_task_context(
+    task_id: uuid.UUID,
+    db: Session = Depends(get_db_session),
+) -> TaskContextResponse:
+    return ExecutionService(db).get_task_context(task_id)
+
+
+@router.post(
+    "/tasks/{task_id}/logs",
+    response_model=LogResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def append_log(
+    task_id: uuid.UUID,
+    payload: LogCreate,
+    db: Session = Depends(get_db_session),
+) -> LogResponse:
+    return ExecutionService(db).append_log(task_id, payload)
+
+
+@router.post(
+    "/tasks/{task_id}/artifacts",
+    response_model=ArtifactResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def attach_artifact(
+    task_id: uuid.UUID,
+    payload: ArtifactCreate,
+    db: Session = Depends(get_db_session),
+) -> ArtifactResponse:
+    return ExecutionService(db).attach_artifact(task_id, payload)
+
+
+@router.post("/tasks/{task_id}/complete", response_model=TaskFinalizeResponse)
+def complete_task(
+    task_id: uuid.UUID,
+    payload: TaskCompleteRequest,
+    db: Session = Depends(get_db_session),
+) -> TaskFinalizeResponse:
+    return ExecutionService(db).complete_task(task_id, payload)
+
+
+@router.post("/tasks/{task_id}/fail", response_model=TaskResponse)
+def fail_task(
+    task_id: uuid.UUID,
+    payload: TaskFailRequest,
+    db: Session = Depends(get_db_session),
+) -> TaskResponse:
+    return ExecutionService(db).fail_task(task_id, payload)
+
+
+@router.post("/tasks/{task_id}/block", response_model=TaskResponse)
+def block_task(
+    task_id: uuid.UUID,
+    payload: TaskBlockRequest,
+    db: Session = Depends(get_db_session),
+) -> TaskResponse:
+    return ExecutionService(db).block_task(task_id, payload)
