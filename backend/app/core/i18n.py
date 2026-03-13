@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+
+MessageBuilder = Callable[[re.Match[str], str], str]
+
+
+def preferred_language(header_value: str | None) -> str:
+    value = (header_value or "").lower()
+    return "ru" if "ru" in value else "en"
+
+
+def translate_error_message(message: str, language: str) -> str:
+    if language != "ru":
+      return message
+
+    translators: list[tuple[re.Pattern[str], MessageBuilder]] = [
+        (re.compile(r"^Goal ([0-9a-f-]+) not found$"), lambda m, _: f"Цель {m.group(1)} не найдена"),
+        (re.compile(r"^Task ([0-9a-f-]+) not found$"), lambda m, _: f"Задача {m.group(1)} не найдена"),
+        (
+            re.compile(r"^Approval request ([0-9a-f-]+) not found$"),
+            lambda m, _: f"Запрос на согласование {m.group(1)} не найден",
+        ),
+        (
+            re.compile(r"^Unsupported task transition: ([a-z_]+) -> ([a-z_]+)$"),
+            lambda m, _: f"Неподдерживаемый переход задачи: {m.group(1)} -> {m.group(2)}",
+        ),
+        (
+            re.compile(r"^Task in status ([a-z_]+) cannot be canceled$"),
+            lambda m, _: f"Задачу в статусе {m.group(1)} нельзя отменить",
+        ),
+        (
+            re.compile(r"^Only active goals can be paused$"),
+            lambda _m, _lang: "На паузу можно поставить только активные цели",
+        ),
+        (
+            re.compile(r"^Only paused or planning goals can be resumed$"),
+            lambda _m, _lang: "Возобновить можно только цели на паузе или в планировании",
+        ),
+        (
+            re.compile(r"^Goal is already terminal$"),
+            lambda _m, _lang: "Цель уже находится в финальном статусе",
+        ),
+        (
+            re.compile(r"^Only failed or blocked tasks can be retried$"),
+            lambda _m, _lang: "Повторно запустить можно только упавшие или заблокированные задачи",
+        ),
+        (
+            re.compile(r"^Only in-progress tasks can be completed$"),
+            lambda _m, _lang: "Завершить можно только задачу в статусе in_progress",
+        ),
+        (
+            re.compile(r"^Approval request already resolved$"),
+            lambda _m, _lang: "Запрос на согласование уже обработан",
+        ),
+        (
+            re.compile(r"^Demo planner cannot run on a terminal goal$"),
+            lambda _m, _lang: "Demo planner нельзя запускать для цели в финальном статусе",
+        ),
+        (
+            re.compile(r"^Demo planner already created tasks for this goal$"),
+            lambda _m, _lang: "Demo planner уже создал задачи для этой цели",
+        ),
+        (
+            re.compile(r"^Run the demo planner before the executor$"),
+            lambda _m, _lang: "Сначала запустите demo planner, затем executor",
+        ),
+        (
+            re.compile(r"^Demo executor cannot run on a terminal goal$"),
+            lambda _m, _lang: "Demo executor нельзя запускать для цели в финальном статусе",
+        ),
+    ]
+
+    for pattern, builder in translators:
+        match = pattern.match(message)
+        if match:
+            return builder(match, language)
+
+    return message

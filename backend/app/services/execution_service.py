@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.messages import msg
 from app.models.artifact import Artifact
 from app.models.enums import LogSource, TaskStatus
 from app.models.execution_log import ExecutionLog
@@ -48,7 +49,7 @@ class ExecutionService:
         self.db.refresh(task)
         return task, lease_until
 
-    def get_task_context(self, task_id: uuid.UUID) -> TaskContextResponse:
+    def get_task_context(self, task_id: uuid.UUID, *, language: str = "en") -> TaskContextResponse:
         task = self.tasks.get(task_id)
         if task is None:
             raise NotFoundError(f"Task {task_id} not found")
@@ -91,8 +92,8 @@ class ExecutionService:
             artifacts=artifacts,
             recent_logs_summary=recent_logs_summary,
             constraints=[
-                "Do not perform destructive actions without approval",
-                "Do not include full goal history in prompt context",
+                msg(language, "constraint.destructive"),
+                msg(language, "constraint.history"),
             ],
             approval={
                 "needs_approval": task.needs_approval,

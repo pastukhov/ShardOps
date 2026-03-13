@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db_session
+from app.api.deps import get_db_session, get_request_language
 from app.schemas.artifact import ArtifactCreate, ArtifactResponse
 from app.schemas.execution import (
     NextTaskRequest,
@@ -37,8 +37,9 @@ def next_task(
 def get_task_context(
     task_id: uuid.UUID,
     db: Session = Depends(get_db_session),
+    language: str = Depends(get_request_language),
 ) -> TaskContextResponse:
-    return ExecutionService(db).get_task_context(task_id)
+    return ExecutionService(db).get_task_context(task_id, language=language)
 
 
 @router.post(

@@ -5,6 +5,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError
+from app.core.messages import msg
 from app.models.enums import ApprovalStatus, GoalStatus, RiskLevel, TaskStatus, TaskType
 from app.repositories.task_repository import TaskRepository
 from app.schemas.approval import ApprovalRequestCreate
@@ -29,7 +30,7 @@ class DemoService:
         self.task_repo = TaskRepository(db)
         self.approvals = ApprovalService(db)
 
-    def plan_goal(self, goal_id: uuid.UUID) -> DemoPlanResponse:
+    def plan_goal(self, goal_id: uuid.UUID, *, language: str = "en") -> DemoPlanResponse:
         goal = self.goals.get_goal(goal_id)
         if goal.status in {GoalStatus.CANCELED, GoalStatus.DONE, GoalStatus.FAILED}:
             raise ConflictError("Demo planner cannot run on a terminal goal")
@@ -44,7 +45,7 @@ class DemoService:
         if existing_tasks:
             raise ConflictError("Demo planner already created tasks for this goal")
 
-        created_tasks = self._create_demo_plan(goal_id)
+        created_tasks = self._create_demo_plan(goal_id, language=language)
         if goal.status == GoalStatus.PLANNING:
             goal = self.goals.resume_goal(goal_id)
         else:
@@ -55,7 +56,14 @@ class DemoService:
             created_tasks=[TaskResponse.model_validate(task) for task in created_tasks],
         )
 
-    def execute_next(self, goal_id: uuid.UUID, *, mode: DemoMode, agent_id: str) -> DemoExecuteResponse:
+    def execute_next(
+        self,
+        goal_id: uuid.UUID,
+        *,
+        mode: DemoMode,
+        agent_id: str,
+        language: str = "en",
+    ) -> DemoExecuteResponse:
         goal = self.goals.get_goal(goal_id)
         if goal.status == GoalStatus.PLANNING:
             raise ConflictError("Run the demo planner before the executor")
@@ -75,18 +83,20 @@ class DemoService:
             )
 
         task_id = task.id
-        context = self.execution.get_task_context(task_id)
+        context = self.execution.get_task_context(task_id, language=language)
         self.execution.append_log(
             task_id,
-            LogCreate(level="info", message="Demo executor leased task", source="executor"),
+            LogCreate(level="info", message=msg(language, "demo.log.leased"), source="executor"),
         )
         self.execution.append_log(
             task_id,
             LogCreate(
                 level="info",
-                message=(
-                    f"Context snapshot: {len(context.dependencies)} dependencies, "
-                    f"{len(context.artifacts)} artifacts"
+                message=msg(
+                    language,
+                    "demo.log.context",
+                    dependencies=len(context.dependencies),
+                    artifacts=len(context.artifacts),
                 ),
                 source="executor",
             ),
@@ -102,13 +112,13 @@ class DemoService:
                 ArtifactCreate(
                     artifact_type="report",
                     name="demo-blocker",
-                    summary="Executor stopped because block mode was requested",
-                    content_text="Operator intervention required before continuing.",
+                    summary=msg(language, "demo.artifact.blocker.summary"),
+                    content_text=msg(language, "demo.artifact.blocker.content"),
                 ),
             )
             final_task = self.execution.block_task(
                 task_id,
-                TaskBlockRequest(reason="Demo mode requested a blocked task"),
+                TaskBlockRequest(reason=msg(language, "demo.block.reason")),
             )
             outcome = "blocked"
         elif mode == "fail":
@@ -117,19 +127,20 @@ class DemoService:
                 ArtifactCreate(
                     artifact_type="report",
                     name="demo-failure",
-                    summary="Executor produced a deterministic failure",
-                    content_text="This failure is intentional for the demo flow.",
+                    summary=msg(language, "demo.artifact.failure.summary"),
+                    content_text=msg(language, "demo.artifact.failure.content"),
                 ),
             )
             final_task = self.execution.fail_task(
                 task_id,
-                TaskFailRequest(summary="Demo mode requested a failed task"),
+                TaskFailRequest(summary=msg(language, "demo.fail.reason")),
             )
             outcome = "failed"
         else:
             final_task, created_subtasks, outcome, approval_requested = self._execute_mixed_or_success(
                 task_id,
                 mode=mode,
+                language=language,
             )
 
         goal_status = self._refresh_goal_status(goal_id)
@@ -144,11 +155,19 @@ class DemoService:
             queue_remaining=self._remaining_queue(goal_id),
         )
 
-    def run_goal(self, goal_id: uuid.UUID, *, mode: DemoMode, agent_id: str, max_steps: int) -> DemoRunResponse:
+    def run_goal(
+        self,
+        goal_id: uuid.UUID,
+        *,
+        mode: DemoMode,
+        agent_id: str,
+        max_steps: int,
+        language: str = "en",
+    ) -> DemoRunResponse:
         steps: list[DemoExecuteResponse] = []
         idle_reached = False
         for _ in range(max_steps):
-            step = self.execute_next(goal_id, mode=mode, agent_id=agent_id)
+            step = self.execute_next(goal_id, mode=mode, agent_id=agent_id, language=language)
             steps.append(step)
             if step.outcome == "idle":
                 idle_reached = True
@@ -162,36 +181,36 @@ class DemoService:
             goal_status=goal.status,
         )
 
-    def _create_demo_plan(self, goal_id: uuid.UUID) -> list:
+    def _create_demo_plan(self, goal_id: uuid.UUID, *, language: str = "en") -> list:
         templates = [
             {
                 "key": "brief",
-                "title": "Assess goal brief",
-                "description": "Summarize the goal, identify dependencies, and prepare execution notes.",
+                "title": msg(language, "demo.plan.brief.title"),
+                "description": msg(language, "demo.plan.brief.description"),
                 "priority": 100,
                 "task_type": TaskType.RESEARCH,
                 "depends_on": [],
             },
             {
                 "key": "implement",
-                "title": "Execute the primary implementation step",
-                "description": "Perform the main delivery work with deterministic demo output.",
+                "title": msg(language, "demo.plan.implement.title"),
+                "description": msg(language, "demo.plan.implement.description"),
                 "priority": 80,
                 "task_type": TaskType.IMPLEMENTATION,
                 "depends_on": ["brief"],
             },
             {
                 "key": "verify",
-                "title": "Verify the resulting state",
-                "description": "Run validation checks and document operator-facing findings.",
+                "title": msg(language, "demo.plan.verify.title"),
+                "description": msg(language, "demo.plan.verify.description"),
                 "priority": 60,
                 "task_type": TaskType.VERIFICATION,
                 "depends_on": ["implement"],
             },
             {
                 "key": "signoff",
-                "title": "Operator sign-off",
-                "description": "Request approval and close the walkthrough after operator review.",
+                "title": msg(language, "demo.plan.signoff.title"),
+                "description": msg(language, "demo.plan.signoff.description"),
                 "priority": 40,
                 "task_type": TaskType.MANUAL,
                 "depends_on": ["verify"],
@@ -201,8 +220,8 @@ class DemoService:
             templates.append(
                 {
                     "key": "wrapup",
-                    "title": "Document the demo outcome",
-                    "description": "Capture a short walkthrough note for the next operator pass.",
+                    "title": msg(language, "demo.plan.wrapup.title"),
+                    "description": msg(language, "demo.plan.wrapup.description"),
                     "priority": 30,
                     "task_type": TaskType.OTHER,
                     "depends_on": ["signoff"],
@@ -233,6 +252,7 @@ class DemoService:
         task_id: uuid.UUID,
         *,
         mode: DemoMode,
+        language: str = "en",
     ):
         task = self.tasks.get_task(task_id)
         self.execution.attach_artifact(
@@ -240,8 +260,8 @@ class DemoService:
             ArtifactCreate(
                 artifact_type="report",
                 name="demo-report",
-                summary=f"Executor processed task '{task.title}'",
-                content_text=f"Demo executor mode={mode}, task_type={task.task_type}.",
+                summary=msg(language, "demo.artifact.report.summary", title=task.title),
+                content_text=msg(language, "demo.artifact.report.content", mode=mode, task_type=task.task_type),
             ),
         )
 
@@ -251,20 +271,20 @@ class DemoService:
                 self.approvals.create_request(
                     task_id,
                     ApprovalRequestCreate(
-                        reason="Operator sign-off required for the demo walkthrough",
-                        requested_action="Approve demo sign-off task",
+                        reason=msg(language, "demo.approval.reason"),
+                        requested_action=msg(language, "demo.approval.action"),
                     ),
                 )
                 final_task = self.execution.block_task(
                     task_id,
-                    TaskBlockRequest(reason="Waiting for operator approval in demo flow"),
+                    TaskBlockRequest(reason=msg(language, "demo.approval.wait")),
                 )
                 return final_task, [], "approval_blocked", True
 
         if mode == "mixed" and task.task_type == TaskType.VERIFICATION and task.retry_count == 0:
             final_task = self.execution.fail_task(
                 task_id,
-                TaskFailRequest(summary="Demo verification failed on the first pass"),
+                TaskFailRequest(summary=msg(language, "demo.verify.fail")),
             )
             return final_task, [], "failed", False
 
@@ -276,7 +296,7 @@ class DemoService:
             offset=0,
         )
         complete_payload = TaskCompleteRequest(
-            summary=f"Demo executor completed '{task.title}'",
+            summary=msg(language, "demo.complete.summary", title=task.title),
             artifacts=[],
             new_tasks=[],
             needs_replan=False,
@@ -284,8 +304,8 @@ class DemoService:
         if task.task_type == TaskType.IMPLEMENTATION and not child_tasks:
             complete_payload.new_tasks.append(
                 TaskCreate(
-                    title="Review implementation output",
-                    description="Inspect implementation output before final verification.",
+                    title=msg(language, "demo.subtask.review.title"),
+                    description=msg(language, "demo.subtask.review.description"),
                     priority=max(task.priority - 5, 10),
                     task_type=TaskType.VERIFICATION,
                     risk_level=RiskLevel.SAFE,

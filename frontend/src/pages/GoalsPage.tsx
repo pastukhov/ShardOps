@@ -6,8 +6,9 @@ import { PageHeader } from "../components/PageHeader";
 import { StatePanel } from "../components/StatePanel";
 import { StatusPill } from "../components/StatusPill";
 import { createGoal, listAllTasks, listGoals } from "../lib/api/endpoints";
+import { useI18n } from "../lib/i18n";
 import { Goal, GoalCreateInput } from "../lib/api/types";
-import { formatDateTime, formatRelativePercent, titleCase } from "../lib/format";
+import { formatDateTime, formatRelativePercent } from "../lib/format";
 
 interface GoalFormState {
   title: string;
@@ -31,6 +32,7 @@ const initialFormState: GoalFormState = {
 };
 
 export function GoalsPage() {
+  const { language, t } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [formState, setFormState] = useState<GoalFormState>(initialFormState);
@@ -120,24 +122,24 @@ export function GoalsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Phase 2 / Goals"
-        title="Monitor execution and open new goals from the same surface."
-        description="This view combines intake and operations telemetry so the operator can create a goal, assess load, and jump into any active workstream without context switching."
+        eyebrow={t("goals.eyebrow")}
+        title={t("goals.title")}
+        description={t("goals.description")}
         actions={
           <form className="control-form" onSubmit={handleCreateGoal}>
             <label>
-              <span>Goal title</span>
+              <span>{t("goals.goalTitle")}</span>
               <input
                 value={formState.title}
                 onChange={(event) =>
                   setFormState((current) => ({ ...current, title: event.target.value }))
                 }
-                placeholder="Ship MCP adapter skeleton"
+                placeholder={t("goals.placeholderTitle")}
                 required
               />
             </label>
             <label>
-              <span>Created by</span>
+              <span>{t("goals.createdBy")}</span>
               <input
                 value={formState.createdBy}
                 onChange={(event) =>
@@ -147,13 +149,13 @@ export function GoalsPage() {
               />
             </label>
             <label>
-              <span>Description</span>
+              <span>{t("goals.descriptionLabel")}</span>
               <textarea
                 value={formState.description}
                 onChange={(event) =>
                   setFormState((current) => ({ ...current, description: event.target.value }))
                 }
-                placeholder="Short operator-facing brief."
+                placeholder={t("goals.placeholderDescription")}
                 rows={4}
                 required
               />
@@ -163,7 +165,7 @@ export function GoalsPage() {
               className="primary-button"
               disabled={createGoalMutation.isPending}
             >
-              {createGoalMutation.isPending ? "Creating..." : "Create goal"}
+              {createGoalMutation.isPending ? t("goals.creating") : t("goals.create")}
             </button>
           </form>
         }
@@ -171,11 +173,11 @@ export function GoalsPage() {
         <div className="metric-ribbon">
           <div>
             <strong>{goalsQuery.data?.total ?? 0}</strong>
-            <span>Goals visible</span>
+            <span>{t("goals.visible")}</span>
           </div>
           <div>
             <strong>{tasksQuery.data?.total ?? 0}</strong>
-            <span>Tasks tracked</span>
+            <span>{t("goals.tracked")}</span>
           </div>
           <div>
             <strong>
@@ -183,26 +185,26 @@ export function GoalsPage() {
                 goalsQuery.data?.items.filter((goal) => goal.status === "active").length ?? 0
               }
             </strong>
-            <span>Active goals</span>
+            <span>{t("goals.active")}</span>
           </div>
         </div>
       </PageHeader>
 
       <section className="toolbar-card">
         <label className="search-field">
-          <span className="eyebrow">Filter</span>
+          <span className="eyebrow">{t("goals.filter")}</span>
           <input
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
-            placeholder="Search by title, status, or brief"
+            placeholder={t("goals.filterPlaceholder")}
           />
         </label>
       </section>
 
       {isLoading ? (
         <StatePanel
-          title="Loading control room"
-          description="Fetching goals and task telemetry from the backend."
+          title={t("goals.loadingTitle")}
+          description={t("goals.loadingDescription")}
         >
           <div className="loading-bar" />
         </StatePanel>
@@ -210,7 +212,7 @@ export function GoalsPage() {
 
       {loadError ? (
         <StatePanel
-          title="Backend refused the request"
+          title={t("goals.errorTitle")}
           description={loadError}
         >
           <button
@@ -222,19 +224,17 @@ export function GoalsPage() {
               setMutationError(null);
             }}
           >
-            Retry fetch
+            {t("goals.retryFetch")}
           </button>
         </StatePanel>
       ) : null}
 
       {!isLoading && !loadError && filteredGoals.length === 0 ? (
         <StatePanel
-          title="No goals match the current view"
-          description="Adjust the filter or create a new goal from the intake panel."
+          title={t("goals.emptyTitle")}
+          description={t("goals.emptyDescription")}
         >
-          <div className="placeholder-copy">
-            No matching goals yet.
-          </div>
+          <div className="placeholder-copy">{t("goals.emptyBody")}</div>
         </StatePanel>
       ) : null}
 
@@ -245,6 +245,7 @@ export function GoalsPage() {
               key={goal.id}
               goal={goal}
               summary={taskSummaryByGoal.get(goal.id)}
+              language={language}
             />
           ))}
         </section>
@@ -256,15 +257,21 @@ export function GoalsPage() {
 function GoalCard({
   goal,
   summary,
+  language,
 }: {
   goal: Goal;
   summary?: GoalTaskSummary;
+  language: "en" | "ru";
 }) {
+  const { t } = useI18n();
+
   return (
     <article className="goal-card">
       <div className="goal-card-topline">
         <StatusPill value={goal.status} />
-        <span className="microcopy">{formatDateTime(goal.last_activity_at ?? goal.updated_at)}</span>
+        <span className="microcopy">
+          {formatDateTime(goal.last_activity_at ?? goal.updated_at, language, t("common.noSignal"))}
+        </span>
       </div>
       <div>
         <h3>{goal.title}</h3>
@@ -272,34 +279,34 @@ function GoalCard({
       </div>
       <dl className="metric-grid">
         <div>
-          <dt>Progress</dt>
+          <dt>{t("goals.taskSummary")}</dt>
           <dd>{formatRelativePercent(summary?.progress ?? 0)}</dd>
         </div>
         <div>
-          <dt>Tasks</dt>
+          <dt>{t("goals.tracked")}</dt>
           <dd>{summary?.total ?? 0}</dd>
         </div>
         <div>
-          <dt>Open</dt>
+          <dt>{t("goals.openTasks")}</dt>
           <dd>{summary?.open ?? 0}</dd>
         </div>
         <div>
-          <dt>Blocked</dt>
+          <dt>{t("goals.blocked")}</dt>
           <dd>{summary?.blocked ?? 0}</dd>
         </div>
         <div>
-          <dt>Pending approvals</dt>
+          <dt>{t("goals.pendingApprovals")}</dt>
           <dd>{summary?.pendingApprovals ?? 0}</dd>
         </div>
         <div>
-          <dt>Mode</dt>
-          <dd>{titleCase(goal.paused ? "paused" : goal.status)}</dd>
+          <dt>{t("goalDetails.statusLabel")}</dt>
+          <dd><StatusPill value={goal.paused ? "paused" : goal.status} /></dd>
         </div>
       </dl>
       <div className="goal-card-footer">
-        <span className="microcopy">Owner: {goal.created_by ?? "unknown"}</span>
+        <span className="microcopy">{t("goals.createdBy")}: {goal.created_by ?? t("common.unknown")}</span>
         <Link className="primary-button" to={`/goals/${goal.id}`}>
-          Open goal
+          {t("goals.openGoal")}
         </Link>
       </div>
     </article>

@@ -16,8 +16,16 @@ import {
   runDemoExecutorStep,
   runDemoPlanner,
 } from "../lib/api/endpoints";
-import { DemoExecuteResponse, DemoPlanResponse, DemoRunResponse, Task, TaskStatus } from "../lib/api/types";
-import { formatDateTime, formatRelativePercent, titleCase } from "../lib/format";
+import {
+  DemoExecuteResponse,
+  DemoMode,
+  DemoPlanResponse,
+  DemoRunResponse,
+  Task,
+  TaskStatus,
+} from "../lib/api/types";
+import { useI18n } from "../lib/i18n";
+import { formatDateTime, formatRelativePercent } from "../lib/format";
 
 const boardStatuses: TaskStatus[] = [
   "todo",
@@ -41,11 +49,14 @@ const initialTaskFormState: TaskFormState = {
 };
 
 export function GoalDetailsPage() {
+  const { language, t } = useI18n();
   const { goalId } = useParams();
   const queryClient = useQueryClient();
   const [taskForm, setTaskForm] = useState<TaskFormState>(initialTaskFormState);
   const [actionError, setActionError] = useState<string | null>(null);
   const [demoSummary, setDemoSummary] = useState<string | null>(null);
+  const [demoMode, setDemoMode] = useState<DemoMode>("mixed");
+  const [demoBatchSteps, setDemoBatchSteps] = useState(5);
 
   const goalQuery = useQuery({
     queryKey: ["goal", goalId],
@@ -121,9 +132,12 @@ export function GoalDetailsPage() {
     onSuccess: (response: DemoPlanResponse) => {
       setActionError(null);
       setDemoSummary(
-        `Planner created ${response.created_tasks.length} task(s) and moved goal to ${titleCase(response.goal_status)}.`
+        t("goalDetails.plannerSummary", {
+          count: response.created_tasks.length,
+          status: t(`status.${response.goal_status}`),
+        })
       );
-      invalidateGoalQueries(queryClient, goalId);
+      invalidateGoalQueries(queryClient, goalId!);
     },
     onError: (error: Error) => {
       setActionError(error.message);
@@ -135,16 +149,12 @@ export function GoalDetailsPage() {
       if (!goalId) {
         throw new Error("Goal id is missing");
       }
-      return runDemoExecutorStep(goalId);
+      return runDemoExecutorStep(goalId, demoMode);
     },
     onSuccess: (response: DemoExecuteResponse) => {
       setActionError(null);
-      setDemoSummary(
-        response.outcome === "idle"
-          ? "Executor reached idle state. No runnable tasks remain right now."
-          : `Executor outcome: ${titleCase(response.outcome.replaceAll("_", " "))}. Queue remaining: ${response.queue_remaining}.`
-      );
-      invalidateGoalQueries(queryClient, goalId);
+      setDemoSummary(formatDemoStepSummary(response, t));
+      invalidateGoalQueries(queryClient, goalId!);
     },
     onError: (error: Error) => {
       setActionError(error.message);
@@ -156,14 +166,19 @@ export function GoalDetailsPage() {
       if (!goalId) {
         throw new Error("Goal id is missing");
       }
-      return runDemoBatch(goalId, 5);
+      return runDemoBatch(goalId, demoBatchSteps, demoMode);
     },
     onSuccess: (response: DemoRunResponse) => {
       setActionError(null);
       setDemoSummary(
-        `Batch executed ${response.steps.length} step(s). Goal is ${titleCase(response.goal_status)}${response.idle_reached ? " and queue is idle." : "."}`
+        t("goalDetails.batchSummary", {
+          count: response.steps.length,
+          mode: t(`demoMode.${demoMode}`),
+          status: t(`status.${response.goal_status}`),
+          idleSuffix: response.idle_reached ? t("goalDetails.idleSuffix") : "",
+        })
       );
-      invalidateGoalQueries(queryClient, goalId);
+      invalidateGoalQueries(queryClient, goalId!);
     },
     onError: (error: Error) => {
       setActionError(error.message);
@@ -201,9 +216,9 @@ export function GoalDetailsPage() {
 
   if (!goalId) {
     return (
-      <StatePanel title="Missing goal id" description="Open this page from a goal link.">
+      <StatePanel title={t("goalDetails.missingTitle")} description={t("goalDetails.missingDescription")}>
         <Link to="/" className="ghost-button">
-          Back to goals
+          {t("common.backToGoals")}
         </Link>
       </StatePanel>
     );
@@ -211,7 +226,7 @@ export function GoalDetailsPage() {
 
   if (goalQuery.isLoading || tasksQuery.isLoading) {
     return (
-      <StatePanel title="Loading goal" description="Fetching goal state and task tree.">
+      <StatePanel title={t("goalDetails.loadingTitle")} description={t("goalDetails.loadingDescription")}>
         <div className="loading-bar" />
       </StatePanel>
     );
@@ -220,8 +235,8 @@ export function GoalDetailsPage() {
   if (goalQuery.error || tasksQuery.error || !goalQuery.data) {
     return (
       <StatePanel
-        title="Goal view failed"
-        description={goalQuery.error?.message ?? tasksQuery.error?.message ?? "Goal not found"}
+        title={t("goalDetails.errorTitle")}
+        description={goalQuery.error?.message ?? tasksQuery.error?.message ?? t("goalDetails.errorFallback")}
       >
         <button
           type="button"
@@ -231,9 +246,9 @@ export function GoalDetailsPage() {
             queryClient.invalidateQueries({ queryKey: ["tasks", "goal", goalId] });
           }}
         >
-          Retry
-        </button>
-      </StatePanel>
+            {t("common.retry")}
+          </button>
+        </StatePanel>
     );
   }
 
@@ -250,7 +265,7 @@ export function GoalDetailsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Goal Details"
+        eyebrow={t("goalDetails.eyebrow")}
         title={goal.title}
         description={goal.description}
         actions={
@@ -262,7 +277,7 @@ export function GoalDetailsPage() {
                 onClick={() => goalActionMutation.mutate("pause")}
                 disabled={goalActionMutation.isPending}
               >
-                Pause goal
+                {t("goalDetails.pause")}
               </button>
             ) : null}
             {goal.status === "paused" || goal.status === "planning" ? (
@@ -272,7 +287,7 @@ export function GoalDetailsPage() {
                 onClick={() => goalActionMutation.mutate("resume")}
                 disabled={goalActionMutation.isPending}
               >
-                {goal.status === "planning" ? "Activate goal" : "Resume goal"}
+                {goal.status === "planning" ? t("goalDetails.activate") : t("goalDetails.resume")}
               </button>
             ) : null}
             {goal.status !== "done" && goal.status !== "canceled" ? (
@@ -282,7 +297,7 @@ export function GoalDetailsPage() {
                 onClick={() => goalActionMutation.mutate("cancel")}
                 disabled={goalActionMutation.isPending}
               >
-                Cancel goal
+                {t("goalDetails.cancel")}
               </button>
             ) : null}
           </div>
@@ -291,27 +306,27 @@ export function GoalDetailsPage() {
         <div className="metric-ribbon">
           <div>
             <strong>{tasks.length}</strong>
-            <span>Total tasks</span>
+            <span>{t("goalDetails.totalTasks")}</span>
           </div>
           <div>
             <strong>{formatRelativePercent(progress)}</strong>
-            <span>Completion</span>
+            <span>{t("goalDetails.completion")}</span>
           </div>
           <div>
             <strong>{tasks.filter((task) => task.approval_status === "pending").length}</strong>
-            <span>Awaiting approval</span>
+            <span>{t("goalDetails.awaitingApproval")}</span>
           </div>
           <div>
-            <strong>{formatDateTime(goal.last_activity_at ?? goal.updated_at)}</strong>
-            <span>Last activity</span>
+            <strong>{formatDateTime(goal.last_activity_at ?? goal.updated_at, language, t("common.noSignal"))}</strong>
+            <span>{t("goalDetails.lastActivity")}</span>
           </div>
         </div>
       </PageHeader>
 
       {actionError ? (
-        <StatePanel title="Last operator action failed" description={actionError}>
+        <StatePanel title={t("goalDetails.actionFailed")} description={actionError}>
           <button type="button" className="ghost-button" onClick={() => setActionError(null)}>
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </StatePanel>
       ) : null}
@@ -320,31 +335,31 @@ export function GoalDetailsPage() {
         <article className="state-panel">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Telemetry</p>
-              <h2>Goal summary</h2>
+              <p className="eyebrow">{t("goalDetails.telemetry")}</p>
+              <h2>{t("goalDetails.summary")}</h2>
             </div>
             <StatusPill value={goal.status} />
           </div>
           <dl className="detail-list">
             <div>
-              <dt>Created by</dt>
-              <dd>{goal.created_by ?? "unknown"}</dd>
+              <dt>{t("goals.createdBy")}</dt>
+              <dd>{goal.created_by ?? t("common.unknown")}</dd>
             </div>
             <div>
-              <dt>Paused flag</dt>
-              <dd>{goal.paused ? "true" : "false"}</dd>
+              <dt>{t("goalDetails.pausedFlag")}</dt>
+              <dd>{goal.paused ? t("common.true") : t("common.false")}</dd>
             </div>
             <div>
-              <dt>Updated at</dt>
-              <dd>{formatDateTime(goal.updated_at)}</dd>
+              <dt>{t("goals.updatedAt")}</dt>
+              <dd>{formatDateTime(goal.updated_at, language, t("common.noSignal"))}</dd>
             </div>
             <div>
-              <dt>Status label</dt>
-              <dd>{titleCase(goal.status)}</dd>
+              <dt>{t("goalDetails.statusLabel")}</dt>
+              <dd>{t(`status.${goal.status}`)}</dd>
             </div>
             <div>
-              <dt>Demo controls</dt>
-              <dd>{tasks.length === 0 ? "Ready for planning" : "Ready for execution"}</dd>
+              <dt>{t("goalDetails.demoControls")}</dt>
+              <dd>{tasks.length === 0 ? t("goalDetails.readyForPlanning") : t("goalDetails.readyForExecution")}</dd>
             </div>
           </dl>
         </article>
@@ -352,13 +367,13 @@ export function GoalDetailsPage() {
         <article className="state-panel">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Operator action</p>
-              <h2>Add a top-level task</h2>
+              <p className="eyebrow">{t("goalDetails.operatorAction")}</p>
+              <h2>{t("goalDetails.addTask")}</h2>
             </div>
           </div>
           <form className="control-form compact-form" onSubmit={handleCreateTask}>
             <label>
-              <span>Title</span>
+              <span>{t("goalDetails.taskTitle")}</span>
               <input
                 value={taskForm.title}
                 onChange={(event) =>
@@ -368,7 +383,7 @@ export function GoalDetailsPage() {
               />
             </label>
             <label>
-              <span>Description</span>
+              <span>{t("goalDetails.taskDescription")}</span>
               <textarea
                 rows={3}
                 value={taskForm.description}
@@ -382,7 +397,7 @@ export function GoalDetailsPage() {
               />
             </label>
             <label>
-              <span>Priority</span>
+              <span>{t("goalDetails.priority")}</span>
               <input
                 type="number"
                 min={0}
@@ -401,7 +416,7 @@ export function GoalDetailsPage() {
               className="primary-button"
               disabled={createTaskMutation.isPending}
             >
-              {createTaskMutation.isPending ? "Adding..." : "Create task"}
+              {createTaskMutation.isPending ? t("goalDetails.adding") : t("goalDetails.createTask")}
             </button>
           </form>
         </article>
@@ -411,9 +426,33 @@ export function GoalDetailsPage() {
         <article className="state-panel">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Phase 4</p>
-              <h2>Demo flow controls</h2>
+              <p className="eyebrow">{t("goalDetails.phase4")}</p>
+              <h2>{t("goalDetails.demoFlowControls")}</h2>
             </div>
+          </div>
+          <div className="control-form compact-form">
+            <label>
+              <span>{t("goalDetails.demoMode")}</span>
+              <select value={demoMode} onChange={(event) => setDemoMode(event.target.value as DemoMode)}>
+                <option value="mixed">{t("demoMode.mixed")}</option>
+                <option value="success">{t("demoMode.success")}</option>
+                <option value="block">{t("demoMode.block")}</option>
+                <option value="fail">{t("demoMode.fail")}</option>
+              </select>
+            </label>
+            <label>
+              <span>{t("goalDetails.batchSteps")}</span>
+              <input
+                type="number"
+                min={1}
+                max={25}
+                value={demoBatchSteps}
+                onChange={(event) => setDemoBatchSteps(Number(event.target.value))}
+              />
+            </label>
+            <p className="microcopy">
+              {t("goalDetails.demoHint")}
+            </p>
           </div>
           <div className="stacked-actions">
             <button
@@ -422,7 +461,7 @@ export function GoalDetailsPage() {
               onClick={() => demoPlannerMutation.mutate()}
               disabled={demoPlannerMutation.isPending || tasks.length > 0}
             >
-              {demoPlannerMutation.isPending ? "Planning..." : "Run planner stub"}
+              {demoPlannerMutation.isPending ? t("goalDetails.planning") : t("goalDetails.runPlanner")}
             </button>
             <button
               type="button"
@@ -430,7 +469,7 @@ export function GoalDetailsPage() {
               onClick={() => demoStepMutation.mutate()}
               disabled={demoStepMutation.isPending || tasks.length === 0}
             >
-              {demoStepMutation.isPending ? "Executing..." : "Run executor step"}
+              {demoStepMutation.isPending ? t("goalDetails.executing") : `${t("goalDetails.runExecutorStep")} (${t(`demoMode.${demoMode}`)})`}
             </button>
             <button
               type="button"
@@ -438,7 +477,7 @@ export function GoalDetailsPage() {
               onClick={() => demoBatchMutation.mutate()}
               disabled={demoBatchMutation.isPending || tasks.length === 0}
             >
-              {demoBatchMutation.isPending ? "Running..." : "Run 5-step demo batch"}
+              {demoBatchMutation.isPending ? t("goalDetails.running") : t("goalDetails.runBatch", { count: demoBatchSteps })}
             </button>
           </div>
         </article>
@@ -446,12 +485,12 @@ export function GoalDetailsPage() {
         <article className="state-panel">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Latest demo update</p>
-              <h2>Execution summary</h2>
+              <p className="eyebrow">{t("goalDetails.latestDemoUpdate")}</p>
+              <h2>{t("goalDetails.executionSummary")}</h2>
             </div>
           </div>
           <div className="placeholder-copy">
-            {demoSummary ?? "Run the planner stub first, then execute single steps or a short batch."}
+            {demoSummary ?? t("goalDetails.demoPlaceholder")}
           </div>
         </article>
       </section>
@@ -459,8 +498,8 @@ export function GoalDetailsPage() {
       <section className="state-panel">
         <div className="section-heading">
           <div>
-            <p className="eyebrow">Board</p>
-            <h2>Task lanes</h2>
+            <p className="eyebrow">{t("goalDetails.board")}</p>
+            <h2>{t("goalDetails.taskLanes")}</h2>
           </div>
         </div>
         <div className="board-grid">
@@ -475,7 +514,7 @@ export function GoalDetailsPage() {
                   <Link className="board-card" key={task.id} to={`/tasks/${task.id}`}>
                     <strong>{task.title}</strong>
                     <span>{task.description}</span>
-                    <small>Priority {task.priority}</small>
+                    <small>{t("goalDetails.taskCardPriority", { priority: task.priority })}</small>
                   </Link>
                 ))}
               </div>
@@ -487,14 +526,14 @@ export function GoalDetailsPage() {
       <section className="state-panel">
         <div className="section-heading">
           <div>
-            <p className="eyebrow">Hierarchy</p>
-            <h2>Task tree</h2>
+            <p className="eyebrow">{t("goalDetails.hierarchy")}</p>
+            <h2>{t("goalDetails.taskTree")}</h2>
           </div>
         </div>
         {tasks.length > 0 ? (
           <div className="tree-root">{renderTaskTree(nestedTasks, null)}</div>
         ) : (
-          <div className="placeholder-copy">No tasks for this goal yet.</div>
+          <div className="placeholder-copy">{t("goalDetails.noTasks")}</div>
         )}
       </section>
     </>
@@ -523,4 +562,28 @@ function renderTaskTree(tasksByParent: Map<string | null, Task[]>, parentId: str
       {renderTaskTree(tasksByParent, task.id, depth + 1)}
     </div>
   ));
+}
+
+function formatDemoStepSummary(
+  response: DemoExecuteResponse,
+  t: (key: string, params?: Record<string, string | number>) => string,
+) {
+  if (response.outcome === "idle") {
+    return t("goalDetails.stepIdle");
+  }
+
+  const taskTitle = response.task?.title ? t("goalDetails.stepTaskTitle", { title: response.task.title }) : "";
+  const subtaskText =
+    response.created_subtasks.length > 0
+      ? t("goalDetails.stepSubtasks", { count: response.created_subtasks.length })
+      : "";
+  const approvalText = response.approval_requested ? t("goalDetails.stepApproval") : "";
+
+  return t("goalDetails.stepSummary", {
+    outcome: t(`status.${response.outcome}`),
+    queueRemaining: response.queue_remaining,
+    taskTitle,
+    subtasks: subtaskText,
+    approval: approvalText,
+  });
 }

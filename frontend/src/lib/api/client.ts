@@ -1,5 +1,18 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api";
 
+function preferredLanguageHeader() {
+  if (typeof window === "undefined") {
+    return "en";
+  }
+
+  const stored = window.localStorage.getItem("task-agent-language");
+  if (stored === "ru" || stored === "en") {
+    return stored;
+  }
+
+  return window.navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -18,6 +31,7 @@ export async function apiRequest<T>(
     ...init,
     headers: {
       "Content-Type": "application/json",
+      "Accept-Language": preferredLanguageHeader(),
       ...(init?.headers ?? {}),
     },
   });
