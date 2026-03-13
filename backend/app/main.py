@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.exceptions import AppError
+from app.core.i18n import preferred_language, translate_error_message
 
 
 settings = get_settings()
@@ -21,8 +22,12 @@ app.include_router(api_router)
 
 
 @app.exception_handler(AppError)
-def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+    language = preferred_language(request.headers.get("accept-language"))
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": translate_error_message(exc.message, language)},
+    )
 
 
 @app.get("/healthz", tags=["health"])

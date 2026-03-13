@@ -11,9 +11,11 @@ import {
   getTaskContext,
   retryTask,
 } from "../lib/api/endpoints";
-import { formatDateTime, titleCase } from "../lib/format";
+import { useI18n } from "../lib/i18n";
+import { formatDateTime } from "../lib/format";
 
 export function TaskDetailsPage() {
+  const { language, t } = useI18n();
   const { taskId } = useParams();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -55,9 +57,9 @@ export function TaskDetailsPage() {
 
   if (!taskId) {
     return (
-      <StatePanel title="Missing task id" description="Open a task from goal or approval views.">
+      <StatePanel title={t("taskDetails.missingTitle")} description={t("taskDetails.missingDescription")}>
         <Link className="ghost-button" to="/">
-          Back to goals
+          {t("common.backToGoals")}
         </Link>
       </StatePanel>
     );
@@ -65,7 +67,7 @@ export function TaskDetailsPage() {
 
   if (taskQuery.isLoading || contextQuery.isLoading) {
     return (
-      <StatePanel title="Loading task details" description="Fetching task and execution context.">
+      <StatePanel title={t("taskDetails.loadingTitle")} description={t("taskDetails.loadingDescription")}>
         <div className="loading-bar" />
       </StatePanel>
     );
@@ -74,8 +76,8 @@ export function TaskDetailsPage() {
   if (taskQuery.error || contextQuery.error || !taskQuery.data || !contextQuery.data) {
     return (
       <StatePanel
-        title="Task details unavailable"
-        description={taskQuery.error?.message ?? contextQuery.error?.message ?? "Task not found"}
+        title={t("taskDetails.errorTitle")}
+        description={taskQuery.error?.message ?? contextQuery.error?.message ?? t("taskDetails.errorFallback")}
       >
         <button
           type="button"
@@ -85,7 +87,7 @@ export function TaskDetailsPage() {
             queryClient.invalidateQueries({ queryKey: ["task", taskId, "context"] });
           }}
         >
-          Retry
+          {t("common.retry")}
         </button>
       </StatePanel>
     );
@@ -97,7 +99,7 @@ export function TaskDetailsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Task Details"
+        eyebrow={t("taskDetails.eyebrow")}
         title={task.title}
         description={task.description}
         actions={
@@ -109,7 +111,7 @@ export function TaskDetailsPage() {
                 onClick={() => taskActionMutation.mutate("retry")}
                 disabled={taskActionMutation.isPending}
               >
-                Retry task
+                {t("taskDetails.retryTask")}
               </button>
             ) : null}
             {["planned", "todo", "blocked"].includes(task.status) ? (
@@ -119,39 +121,39 @@ export function TaskDetailsPage() {
                 onClick={() => taskActionMutation.mutate("cancel")}
                 disabled={taskActionMutation.isPending}
               >
-                Cancel task
+                {t("taskDetails.cancelTask")}
               </button>
             ) : null}
             <Link className="ghost-button" to={`/goals/${task.goal_id}`}>
-              Open goal
+              {t("taskDetails.openGoal")}
             </Link>
           </div>
         }
       >
         <div className="metric-ribbon">
           <div>
-            <strong>{titleCase(task.task_type)}</strong>
-            <span>Task type</span>
+            <strong>{t(`taskType.${task.task_type}`)}</strong>
+            <span>{t("taskDetails.taskType")}</span>
           </div>
           <div>
             <strong>{task.priority}</strong>
-            <span>Priority</span>
+            <span>{t("taskDetails.priority")}</span>
           </div>
           <div>
-            <strong>{titleCase(task.risk_level)}</strong>
-            <span>Risk</span>
+            <strong>{t(`risk.${task.risk_level}`)}</strong>
+            <span>{t("taskDetails.risk")}</span>
           </div>
           <div>
             <strong>{task.retry_count}/{task.max_retries}</strong>
-            <span>Retries</span>
+            <span>{t("taskDetails.retries")}</span>
           </div>
         </div>
       </PageHeader>
 
       {actionError ? (
-        <StatePanel title="Last operator action failed" description={actionError}>
+        <StatePanel title={t("taskDetails.actionFailed")} description={actionError}>
           <button type="button" className="ghost-button" onClick={() => setActionError(null)}>
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </StatePanel>
       ) : null}
@@ -160,35 +162,35 @@ export function TaskDetailsPage() {
         <article className="state-panel">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">State</p>
-              <h2>Execution snapshot</h2>
+              <p className="eyebrow">{t("taskDetails.state")}</p>
+              <h2>{t("taskDetails.executionSnapshot")}</h2>
             </div>
             <StatusPill value={task.status} />
           </div>
           <dl className="detail-list">
             <div>
-              <dt>Approval</dt>
-              <dd>{titleCase(task.approval_status ?? "none")}</dd>
+              <dt>{t("taskDetails.approval")}</dt>
+              <dd>{task.approval_status ? t(`status.${task.approval_status}`) : t("common.none")}</dd>
             </div>
             <div>
-              <dt>Lease until</dt>
-              <dd>{formatDateTime(task.lease_until)}</dd>
+              <dt>{t("taskDetails.leaseUntil")}</dt>
+              <dd>{formatDateTime(task.lease_until, language, t("common.noSignal"))}</dd>
             </div>
             <div>
-              <dt>Started</dt>
-              <dd>{formatDateTime(task.started_at)}</dd>
+              <dt>{t("taskDetails.started")}</dt>
+              <dd>{formatDateTime(task.started_at, language, t("common.noSignal"))}</dd>
             </div>
             <div>
-              <dt>Finished</dt>
-              <dd>{formatDateTime(task.finished_at)}</dd>
+              <dt>{t("taskDetails.finished")}</dt>
+              <dd>{formatDateTime(task.finished_at, language, t("common.noSignal"))}</dd>
             </div>
             <div>
-              <dt>Blocked reason</dt>
-              <dd>{task.blocked_reason ?? "No block recorded"}</dd>
+              <dt>{t("taskDetails.blockedReason")}</dt>
+              <dd>{task.blocked_reason ?? t("taskDetails.noBlockRecorded")}</dd>
             </div>
             <div>
-              <dt>Result summary</dt>
-              <dd>{task.result_summary ?? "No result summary yet"}</dd>
+              <dt>{t("taskDetails.resultSummary")}</dt>
+              <dd>{task.result_summary ?? t("taskDetails.noResultSummary")}</dd>
             </div>
           </dl>
         </article>
@@ -196,13 +198,13 @@ export function TaskDetailsPage() {
         <article className="state-panel">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Context</p>
-              <h2>Goal linkage</h2>
+              <p className="eyebrow">{t("taskDetails.context")}</p>
+              <h2>{t("taskDetails.goalLinkage")}</h2>
             </div>
           </div>
           <dl className="detail-list">
             <div>
-              <dt>Goal</dt>
+              <dt>{t("taskDetails.goal")}</dt>
               <dd>
                 <Link className="inline-link" to={`/goals/${context.goal.id}`}>
                   {context.goal.title}
@@ -210,16 +212,16 @@ export function TaskDetailsPage() {
               </dd>
             </div>
             <div>
-              <dt>Goal summary</dt>
+              <dt>{t("taskDetails.goalSummary")}</dt>
               <dd>{context.goal.summary}</dd>
             </div>
             <div>
-              <dt>Needs approval</dt>
-              <dd>{context.approval.needs_approval ? "true" : "false"}</dd>
+              <dt>{t("taskDetails.needsApproval")}</dt>
+              <dd>{context.approval.needs_approval ? t("common.true") : t("common.false")}</dd>
             </div>
             <div>
-              <dt>Approval status</dt>
-              <dd>{titleCase(context.approval.status ?? "none")}</dd>
+              <dt>{t("taskDetails.approvalStatus")}</dt>
+              <dd>{context.approval.status ? t(`status.${context.approval.status}`) : t("common.none")}</dd>
             </div>
           </dl>
         </article>
@@ -229,8 +231,8 @@ export function TaskDetailsPage() {
         <article className="state-panel">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Dependencies</p>
-              <h2>Prerequisites</h2>
+              <p className="eyebrow">{t("taskDetails.dependencies")}</p>
+              <h2>{t("taskDetails.prerequisites")}</h2>
             </div>
           </div>
           {context.dependencies.length > 0 ? (
@@ -244,36 +246,36 @@ export function TaskDetailsPage() {
               ))}
             </div>
           ) : (
-            <div className="placeholder-copy">No task dependencies.</div>
+            <div className="placeholder-copy">{t("taskDetails.noDependencies")}</div>
           )}
         </article>
 
         <article className="state-panel">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Artifacts</p>
-              <h2>Outputs</h2>
+              <p className="eyebrow">{t("taskDetails.artifacts")}</p>
+              <h2>{t("taskDetails.outputs")}</h2>
             </div>
           </div>
           {context.artifacts.length > 0 ? (
             <div className="stack-list">
               {context.artifacts.map((artifact) => (
                 <div className="stack-card" key={artifact.id}>
-                  <strong>{titleCase(artifact.type)}</strong>
+                  <strong>{t(`artifactType.${artifact.type}`)}</strong>
                   <span>{artifact.summary}</span>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="placeholder-copy">No artifacts attached yet.</div>
+            <div className="placeholder-copy">{t("taskDetails.noArtifacts")}</div>
           )}
         </article>
 
         <article className="state-panel">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Logs</p>
-              <h2>Recent execution notes</h2>
+              <p className="eyebrow">{t("taskDetails.logs")}</p>
+              <h2>{t("taskDetails.recentExecutionNotes")}</h2>
             </div>
           </div>
           {context.recent_logs_summary.length > 0 ? (
@@ -285,7 +287,7 @@ export function TaskDetailsPage() {
               ))}
             </div>
           ) : (
-            <div className="placeholder-copy">No log lines recorded.</div>
+            <div className="placeholder-copy">{t("taskDetails.noLogs")}</div>
           )}
         </article>
       </section>
@@ -293,8 +295,8 @@ export function TaskDetailsPage() {
       <section className="state-panel">
         <div className="section-heading">
           <div>
-            <p className="eyebrow">Constraints</p>
-            <h2>Execution guidance</h2>
+            <p className="eyebrow">{t("taskDetails.constraints")}</p>
+            <h2>{t("taskDetails.executionGuidance")}</h2>
           </div>
         </div>
         {context.constraints.length > 0 ? (
@@ -306,7 +308,7 @@ export function TaskDetailsPage() {
             ))}
           </div>
         ) : (
-          <div className="placeholder-copy">No additional constraints on record.</div>
+          <div className="placeholder-copy">{t("taskDetails.noConstraints")}</div>
         )}
       </section>
     </>

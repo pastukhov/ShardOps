@@ -19,6 +19,7 @@ vi.mock("../../lib/api/endpoints", () => ({
 describe("ApprovalsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
   });
 
   it("renders pending approval and resolves it through approve action", async () => {
@@ -89,5 +90,24 @@ describe("ApprovalsPage", () => {
     await waitFor(() => {
       expect(approveRequest).toHaveBeenCalledWith("approval-1", "operator-ui");
     });
+  });
+
+  it("renders russian labels when russian language is selected", async () => {
+    window.localStorage.setItem("task-agent-language", "ru");
+
+    listApprovalRequests.mockResolvedValue({
+      items: [],
+      total: 0,
+    });
+    listAllTasks.mockResolvedValue({
+      items: [],
+      total: 0,
+    });
+
+    renderWithProviders(<ApprovalsPage />);
+
+    expect(await screen.findByText("Согласования")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Все" })).toBeInTheDocument();
+    expect(await screen.findByText("Очередь согласований пуста")).toBeInTheDocument();
   });
 });

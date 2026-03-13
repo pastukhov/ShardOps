@@ -94,7 +94,123 @@ describe("GoalDetailsPage", () => {
       expect(runDemoPlanner).toHaveBeenCalledWith("goal-1");
     });
     expect(
-      await screen.findByText("Planner created 0 task(s) and moved goal to Active.")
+      await screen.findByText("Planner created 0 task(s) and moved goal to active.")
+    ).toBeInTheDocument();
+  });
+
+  it("passes selected demo mode and batch size into demo execution actions", async () => {
+    getGoal.mockResolvedValue({
+      id: "goal-1",
+      created_at: "2026-03-12T17:00:00Z",
+      updated_at: "2026-03-12T17:00:00Z",
+      title: "Phase 4 demo",
+      description: "Build demo flow",
+      status: "active",
+      last_activity_at: null,
+      created_by: "operator-ui",
+      paused: false,
+      metadata_json: {},
+    });
+    listAllTasks.mockResolvedValue({
+      items: [
+        {
+          id: "task-1",
+          created_at: "2026-03-12T17:00:00Z",
+          updated_at: "2026-03-12T17:00:00Z",
+          goal_id: "goal-1",
+          parent_task_id: null,
+          title: "Assess goal brief",
+          description: "Initial step",
+          status: "todo",
+          priority: 100,
+          task_type: "research",
+          risk_level: "safe",
+          assignee_agent: null,
+          retry_count: 0,
+          max_retries: 3,
+          blocked_reason: null,
+          result_summary: null,
+          context_snapshot: null,
+          needs_approval: false,
+          approval_status: null,
+          started_at: null,
+          finished_at: null,
+          lease_until: null,
+          metadata_json: {},
+        },
+      ],
+      total: 1,
+    });
+    runDemoExecutorStep.mockResolvedValue({
+      goal_id: "goal-1",
+      mode: "fail",
+      outcome: "failed",
+      task: {
+        id: "task-1",
+        created_at: "2026-03-12T17:00:00Z",
+        updated_at: "2026-03-12T17:00:00Z",
+        goal_id: "goal-1",
+        parent_task_id: null,
+        title: "Assess goal brief",
+        description: "Initial step",
+        status: "failed",
+        priority: 100,
+        task_type: "research",
+        risk_level: "safe",
+        assignee_agent: "operator-ui-demo",
+        retry_count: 0,
+        max_retries: 3,
+        blocked_reason: null,
+        result_summary: "failed on purpose",
+        context_snapshot: null,
+        needs_approval: false,
+        approval_status: null,
+        started_at: null,
+        finished_at: null,
+        lease_until: null,
+        metadata_json: {},
+      },
+      created_subtasks: [],
+      approval_requested: false,
+      goal_status: "active",
+      queue_remaining: 0,
+    });
+    runDemoBatch.mockResolvedValue({
+      goal_id: "goal-1",
+      mode: "fail",
+      steps: [],
+      idle_reached: false,
+      goal_status: "failed",
+    });
+
+    renderWithProviders(<GoalDetailsPage />, {
+      route: "/goals/goal-1",
+      path: "/goals/:goalId",
+    });
+
+    expect(await screen.findByText("Phase 4 demo")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Demo mode"), {
+      target: { value: "fail" },
+    });
+    fireEvent.change(screen.getByLabelText("Batch steps"), {
+      target: { value: "7" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Run executor step (Fail)" }));
+
+    await waitFor(() => {
+      expect(runDemoExecutorStep).toHaveBeenCalledWith("goal-1", "fail");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Run 7-step demo batch" }));
+
+    await waitFor(() => {
+      expect(runDemoBatch).toHaveBeenCalledWith("goal-1", 7, "fail");
+    });
+
+    expect(
+      await screen.findByText("Batch executed 0 step(s) in Fail mode. Goal is failed.")
     ).toBeInTheDocument();
   });
 });

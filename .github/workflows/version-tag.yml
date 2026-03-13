@@ -1,0 +1,50 @@
+name: version-tag
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: version-tag-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tag-release:
+    name: tag-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure Git author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Compute next version
+        id: version
+        run: python3 scripts/compute_next_version.py --github-output "$GITHUB_OUTPUT"
+
+      - name: Skip when there is no release bump
+        if: steps.version.outputs.release_required != 'true'
+        run: echo "No SemVer release required for this push."
+
+      - name: Ensure tag does not already exist
+        if: steps.version.outputs.release_required == 'true'
+        run: |
+          if git rev-parse "${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
+            echo "Tag already exists: ${{ steps.version.outputs.version }}"
+            exit 1
+          fi
+
+      - name: Create and push tag
+        if: steps.version.outputs.release_required == 'true'
+        run: |
+          git tag -a "${{ steps.version.outputs.version }}" -m "chore(release): ${{ steps.version.outputs.version }}"
+          git push origin "${{ steps.version.outputs.version }}"

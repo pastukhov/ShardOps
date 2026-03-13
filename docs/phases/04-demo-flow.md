@@ -73,3 +73,53 @@ planner or executor.
 - run the executor stub and confirm task status transitions;
 - verify at least one blocked or failed case;
 - confirm the demo can be repeated on a fresh local environment.
+
+## Local Walkthrough
+
+Use this walkthrough to demonstrate the MVP on a fresh local checkout.
+
+### 1. Start Services
+
+- start the backend from `backend/`
+- start the frontend from `frontend/`
+- optionally start the MCP server from `mcp-task-server/`
+
+Suggested local commands:
+
+```bash
+cd backend && UV_CACHE_DIR=.uv-cache uv run uvicorn app.main:app --reload --port 8010
+cd frontend && npm run dev -- --host 127.0.0.1 --port 4173
+cd mcp-task-server && UV_CACHE_DIR=.uv-cache uv run python -m mcp_task_server
+```
+
+### 2. Happy Path Demo
+
+1. Open the goal details page in the UI and create a new goal.
+2. Click `Run planner stub`.
+3. Leave `Demo mode` set to `mixed`.
+4. Click `Run executor step (Mixed)` until the verification task fails.
+5. Open the failed task and confirm logs and artifacts were recorded.
+6. Retry or continue execution as needed.
+
+### 3. Approval Path Demo
+
+1. Set `Demo mode` to `success`.
+2. Run the executor until only the manual sign-off task remains.
+3. Switch `Demo mode` to `mixed`.
+4. Run one more executor step.
+5. Confirm the task becomes blocked and a pending approval appears on the approvals page.
+6. Approve the request and re-run execution to finish the walkthrough.
+
+### 4. Forced Failure and Block Paths
+
+- set `Demo mode` to `fail` and run one executor step to force a failed task
+- set `Demo mode` to `block` and run one executor step to force a blocked task
+- verify both states are visible from the goal board and task details view
+
+### 5. Acceptance Checks
+
+- planner creates 4 to 5 deterministic top-level tasks
+- implementation can create a subtask during execution
+- logs and artifacts appear on task details pages
+- blocked, failed, and approval-gated paths are visible in the UI
+- operator actions still work while demo tasks are active

@@ -11,12 +11,14 @@ import {
   listAllTasks,
   rejectRequest,
 } from "../lib/api/endpoints";
+import { useI18n } from "../lib/i18n";
 import { ApprovalStatus } from "../lib/api/types";
 import { formatDateTime } from "../lib/format";
 
 const approvalFilters: Array<ApprovalStatus | "all"> = ["all", "pending", "approved", "rejected"];
 
 export function ApprovalsPage() {
+  const { language, t } = useI18n();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<ApprovalStatus | "all">("pending");
   const [resolvedBy, setResolvedBy] = useState("operator-ui");
@@ -62,13 +64,13 @@ export function ApprovalsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Approvals"
-        title="Resolve manual gates without leaving the operator cockpit."
-        description="Pending approvals stay visible with task linkage and one-step decisions. The queue refreshes through TanStack Query invalidation after each action."
+        eyebrow={t("approvals.eyebrow")}
+        title={t("approvals.title")}
+        description={t("approvals.description")}
         actions={
           <div className="control-form compact-form">
             <label>
-              <span>Resolved by</span>
+              <span>{t("approvals.resolvedBy")}</span>
               <input
                 value={resolvedBy}
                 onChange={(event) => setResolvedBy(event.target.value)}
@@ -86,30 +88,30 @@ export function ApprovalsPage() {
               className={value === filter ? "filter-pill filter-pill-active" : "filter-pill"}
               onClick={() => setFilter(value)}
             >
-              {value}
+              {value === "all" ? t("common.all") : t(`status.${value}`)}
             </button>
           ))}
         </div>
       </PageHeader>
 
       {actionError ? (
-        <StatePanel title="Last operator action failed" description={actionError}>
+        <StatePanel title={t("approvals.actionFailed")} description={actionError}>
           <button type="button" className="ghost-button" onClick={() => setActionError(null)}>
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </StatePanel>
       ) : null}
 
       {approvalsQuery.isLoading || tasksQuery.isLoading ? (
-        <StatePanel title="Loading approvals" description="Pulling current approval queue.">
+        <StatePanel title={t("approvals.loadingTitle")} description={t("approvals.loadingDescription")}>
           <div className="loading-bar" />
         </StatePanel>
       ) : null}
 
       {approvalsQuery.error || tasksQuery.error ? (
         <StatePanel
-          title="Approval queue failed"
-          description={approvalsQuery.error?.message ?? tasksQuery.error?.message ?? "Unknown error"}
+          title={t("approvals.errorTitle")}
+          description={approvalsQuery.error?.message ?? tasksQuery.error?.message ?? t("approvals.errorFallback")}
         >
           <button
             type="button"
@@ -119,7 +121,7 @@ export function ApprovalsPage() {
               queryClient.invalidateQueries({ queryKey: ["tasks", "all"] });
             }}
           >
-            Retry
+            {t("common.retry")}
           </button>
         </StatePanel>
       ) : null}
@@ -133,19 +135,19 @@ export function ApprovalsPage() {
                 <article className="approval-card" key={request.id}>
                   <div className="goal-card-topline">
                     <StatusPill value={request.status} />
-                    <span className="microcopy">{formatDateTime(request.created_at)}</span>
+                    <span className="microcopy">{formatDateTime(request.created_at, language, t("common.noSignal"))}</span>
                   </div>
                   <div>
-                    <h3>{task?.title ?? "Task unavailable"}</h3>
+                    <h3>{task?.title ?? t("approvals.taskUnavailable")}</h3>
                     <p>{request.reason}</p>
                   </div>
                   <dl className="detail-list dense-list">
                     <div>
-                      <dt>Requested action</dt>
+                      <dt>{t("approvals.requestedAction")}</dt>
                       <dd>{request.requested_action}</dd>
                     </div>
                     <div>
-                      <dt>Task</dt>
+                      <dt>{t("approvals.task")}</dt>
                       <dd>
                         <Link className="inline-link" to={`/tasks/${request.task_id}`}>
                           {request.task_id}
@@ -153,8 +155,8 @@ export function ApprovalsPage() {
                       </dd>
                     </div>
                     <div>
-                      <dt>Resolved by</dt>
-                      <dd>{request.resolved_by ?? "Pending"}</dd>
+                      <dt>{t("approvals.resolvedBy")}</dt>
+                      <dd>{request.resolved_by ?? t("common.pending")}</dd>
                     </div>
                   </dl>
                   {request.status === "pending" ? (
@@ -170,7 +172,7 @@ export function ApprovalsPage() {
                         }
                         disabled={decisionMutation.isPending}
                       >
-                        Approve
+                        {t("approvals.approve")}
                       </button>
                       <button
                         type="button"
@@ -183,12 +185,14 @@ export function ApprovalsPage() {
                         }
                         disabled={decisionMutation.isPending}
                       >
-                        Reject
+                        {t("approvals.reject")}
                       </button>
                     </div>
                   ) : (
                     <div className="microcopy">
-                      Resolved at {formatDateTime(request.resolved_at)}
+                      {t("approvals.resolvedAt", {
+                        value: formatDateTime(request.resolved_at, language, t("common.noSignal")),
+                      })}
                     </div>
                   )}
                 </article>
@@ -197,11 +201,11 @@ export function ApprovalsPage() {
           </section>
         ) : (
           <StatePanel
-            title="Approval queue is clear"
-            description="No approval requests match the selected filter."
+            title={t("approvals.clearTitle")}
+            description={t("approvals.clearDescription")}
           >
             <Link className="ghost-button" to="/">
-              Back to goals
+              {t("common.backToGoals")}
             </Link>
           </StatePanel>
         )
