@@ -93,7 +93,7 @@ describe("ApprovalsPage", () => {
   });
 
   it("renders russian labels when russian language is selected", async () => {
-    window.localStorage.setItem("task-agent-language", "ru");
+    window.localStorage.setItem("shardops-language", "ru");
 
     listApprovalRequests.mockResolvedValue({
       items: [],

@@ -1,6 +1,6 @@
-# MCP Task Server
+# ShardOps MCP Task Server
 
-Thin MCP adapter for the task-driven AI agent MVP backend.
+Thin MCP adapter for the ShardOps backend.
 
 ## Run
 

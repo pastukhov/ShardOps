@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    app_name: str = Field(default="task-agent-mvp")
+    app_name: str = Field(default="shardops")
     app_env: str = Field(default="dev")
     app_host: str = Field(default="0.0.0.0")
     app_port: int = Field(default=8000)

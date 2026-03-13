@@ -1,7 +1,7 @@
 [project]
 name = "mcp-task-server"
 version = "0.1.0"
-description = "Thin MCP adapter for the task-driven AI agent MVP backend"
+description = "Thin MCP adapter for the ShardOps backend"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

@@ -33,7 +33,7 @@ def create_mcp_server(
     mcp = FastMCP(
         name=config.app_name,
         instructions=(
-            "Thin MCP adapter for task backend operations. "
+            "Thin MCP adapter for ShardOps backend operations. "
             "This server validates inputs and forwards calls to the backend API "
             "without duplicating orchestration logic."
         ),
