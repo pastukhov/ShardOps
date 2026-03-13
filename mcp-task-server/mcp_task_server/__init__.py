@@ -1,4 +1,4 @@
-"""MCP adapter for the task backend."""
+"""MCP adapter for the ShardOps backend."""
 
 from .server import create_mcp_server
 

@@ -1,7 +1,7 @@
 [project]
-name = "task-agent-mvp-backend"
+name = "shardops-backend"
 version = "0.1.0"
-description = "Backend for task-driven AI agent MVP"
+description = "Backend for ShardOps"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

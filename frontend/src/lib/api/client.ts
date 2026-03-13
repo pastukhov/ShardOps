@@ -5,7 +5,9 @@ function preferredLanguageHeader() {
     return "en";
   }
 
-  const stored = window.localStorage.getItem("task-agent-language");
+  const stored =
+    window.localStorage.getItem("shardops-language") ??
+    window.localStorage.getItem("task-agent-language");
   if (stored === "ru" || stored === "en") {
     return stored;
   }

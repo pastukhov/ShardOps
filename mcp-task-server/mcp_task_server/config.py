@@ -11,7 +11,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "task-agent-mcp-adapter"
+    app_name: str = "shardops-mcp-adapter"
     backend_base_url: str = "http://127.0.0.1:8000/api"
     backend_timeout_seconds: float = 10.0
     transport: Literal["stdio", "sse", "streamable-http"] = "stdio"

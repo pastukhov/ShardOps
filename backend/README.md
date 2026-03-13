@@ -1,6 +1,6 @@
-# Backend
+# ShardOps Backend
 
-FastAPI backend for the task-driven AI agent MVP.
+FastAPI backend for ShardOps.
 
 ## Run
 

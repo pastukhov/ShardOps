@@ -1,6 +1,6 @@
 # Technical Specification
 
-MVP for a task-driven AI agent platform with UI and MCP integration.
+MVP for ShardOps, a task-driven AI agent platform with UI and MCP integration.
 
 ## Objective
 
@@ -449,7 +449,7 @@ Example:
   "goal": {
     "id": "uuid",
     "title": "Build MVP",
-    "summary": "Build an MVP task-driven AI agent platform"
+    "summary": "Build ShardOps, an MVP task-driven AI agent platform"
   },
   "task": {
     "id": "uuid",
@@ -607,7 +607,7 @@ Request:
 ```json
 {
   "title": "Build MVP",
-  "description": "Create a task-driven AI agent with UI and MCP"
+  "description": "Create ShardOps with UI and MCP"
 }
 ```
 
@@ -931,7 +931,7 @@ those and then everyone suffers.
 ## Suggested Project Structure
 
 ```text
-/task-agent-mvp
+/shardops
   /backend
     /app
       /api

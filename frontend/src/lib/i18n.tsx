@@ -12,7 +12,7 @@ const translations = {
   en: {
     shell: {
       eyebrow: "Operator Console",
-      title: "Task Agent Control Room",
+      title: "ShardOps Control Room",
       language: "Language",
     },
     nav: {
@@ -484,7 +484,9 @@ function detectInitialLanguage(): Language {
     return "en";
   }
 
-  const stored = window.localStorage.getItem("task-agent-language");
+  const stored =
+    window.localStorage.getItem("shardops-language") ??
+    window.localStorage.getItem("task-agent-language");
   if (stored === "ru" || stored === "en") {
     return stored;
   }
@@ -515,7 +517,7 @@ export function I18nProvider({ children }: PropsWithChildren) {
       setLanguage: (nextLanguage) => {
         setLanguageState(nextLanguage);
         if (typeof window !== "undefined") {
-          window.localStorage.setItem("task-agent-language", nextLanguage);
+          window.localStorage.setItem("shardops-language", nextLanguage);
         }
       },
       t: (key, params) => {
