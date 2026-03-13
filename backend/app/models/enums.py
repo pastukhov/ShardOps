@@ -12,10 +12,11 @@ class GoalStatus(StrEnum):
 
 
 class TaskStatus(StrEnum):
-    PLANNED = "planned"
-    TODO = "todo"
-    IN_PROGRESS = "in_progress"
+    DRAFT = "draft"
+    READY = "ready"
+    RUNNING = "running"
     BLOCKED = "blocked"
+    REVIEW = "review"
     DONE = "done"
     FAILED = "failed"
     CANCELED = "canceled"
@@ -64,6 +65,61 @@ class LogSource(StrEnum):
     EXECUTOR = "executor"
     TOOL = "tool"
     OPERATOR = "operator"
+
+
+class ActorType(StrEnum):
+    SYSTEM = "system"
+    AGENT = "agent"
+    HUMAN = "human"
+
+
+class TaskRunStatus(StrEnum):
+    RUNNING = "running"
+    BLOCKED = "blocked"
+    REVIEW = "review"
+    DONE = "done"
+    FAILED = "failed"
+    CANCELED = "canceled"
+
+
+class StepRunStatus(StrEnum):
+    RUNNING = "running"
+    SUCCESS = "success"
+    PARTIAL = "partial"
+    FAILED = "failed"
+    BLOCKED = "blocked"
+    REVIEW = "review"
+
+
+class MemoryDirection(StrEnum):
+    RETRIEVED = "retrieved"
+    PROPOSED = "proposed"
+
+
+class MemoryCandidateStatus(StrEnum):
+    PENDING_REVIEW = "pending_review"
+    SHORTLISTED = "shortlisted"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    SUPERSEDED = "superseded"
+
+
+class GoalAchieved(StrEnum):
+    YES = "yes"
+    NO = "no"
+    PARTIAL = "partial"
+
+
+class PlanQuality(StrEnum):
+    GOOD = "good"
+    ACCEPTABLE = "acceptable"
+    POOR = "poor"
+
+
+class MemoryUsefulness(StrEnum):
+    USEFUL = "useful"
+    NOISY = "noisy"
+    NOT_NEEDED = "not_needed"
 
 
 def enum_values(enum_cls: type[StrEnum]) -> list[str]:

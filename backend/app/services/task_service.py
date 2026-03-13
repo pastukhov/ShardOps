@@ -3,24 +3,24 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
-from app.models.enums import TaskStatus
+from app.models.enums import ActorType, MemoryCandidateStatus, MemoryDirection, TaskStatus
 from app.models.task import Task, TaskDependency
 from app.repositories.task_repository import TaskRepository
-from app.schemas.task import SubtaskCreate, TaskUpdate, TopLevelTaskCreate
-
-
-ALLOWED_TASK_TRANSITIONS = {
-    TaskStatus.PLANNED: {TaskStatus.TODO, TaskStatus.CANCELED},
-    TaskStatus.TODO: {TaskStatus.BLOCKED, TaskStatus.CANCELED},
-    TaskStatus.BLOCKED: {TaskStatus.TODO, TaskStatus.CANCELED},
-    TaskStatus.FAILED: {TaskStatus.TODO},
-}
+from app.schemas.task import (
+    SubtaskCreate,
+    TaskPlanSnapshotUpdate,
+    TaskReviewUpdate,
+    TaskUpdate,
+    TopLevelTaskCreate,
+)
+from app.services.runtime_service import ALLOWED_TASK_TRANSITIONS, RuntimeService
 
 
 class TaskService:
     def __init__(self, db: Session) -> None:
         self.db = db
         self.tasks = TaskRepository(db)
+        self.runtime = RuntimeService(db)
 
     def list_tasks(
         self,
@@ -31,22 +31,28 @@ class TaskService:
         limit: int,
         offset: int,
     ) -> tuple[list[Task], int]:
-        return self.tasks.list(
+        items, total = self.tasks.list(
             goal_id=goal_id,
             status=status,
             parent_task_id=parent_task_id,
             limit=limit,
             offset=offset,
         )
+        for task in items:
+            self._apply_runtime_guardrails(task)
+            self._decorate_operational_metadata(task)
+        return items, total
 
     def get_task(self, task_id: uuid.UUID) -> Task:
         task = self.tasks.get(task_id)
         if task is None:
             raise NotFoundError(f"Task {task_id} not found")
+        self._apply_runtime_guardrails(task)
+        self._decorate_operational_metadata(task)
         return task
 
     def create_task(self, payload: TopLevelTaskCreate) -> Task:
-        status = TaskStatus.TODO if not payload.depends_on else TaskStatus.PLANNED
+        status = TaskStatus.READY if not payload.depends_on else TaskStatus.DRAFT
         task = Task(
             goal_id=payload.goal_id,
             parent_task_id=payload.parent_task_id,
@@ -61,9 +67,38 @@ class TaskService:
         self.tasks.create(task)
         for dep_id in payload.depends_on:
             self.tasks.add_dependency(TaskDependency(task_id=task.id, depends_on_task_id=dep_id))
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="task_created",
+            actor_type=ActorType.HUMAN,
+            summary=f"Task created: {task.title}",
+            payload_json={"status": task.status.value, "priority": task.priority},
+        )
         self.db.commit()
         self.db.refresh(task)
         return task
+
+    def _apply_runtime_guardrails(self, task: Task) -> None:
+        try:
+            self.runtime.enforce_timeout_policy(task)
+        except ConflictError as error:
+            if error.message != "Execution timeout reached; human review required":
+                raise
+
+    def _decorate_operational_metadata(self, task: Task) -> None:
+        pending_memory_proposals = sum(
+            1
+            for record in self.runtime.list_memory_records(task.id, direction=MemoryDirection.PROPOSED)
+            if record.candidate_status in {
+                None,
+                MemoryCandidateStatus.PENDING_REVIEW,
+                MemoryCandidateStatus.SHORTLISTED,
+            }
+        )
+        metadata = dict(task.metadata_json or {})
+        metadata["pending_memory_proposals"] = pending_memory_proposals
+        metadata["has_pending_memory_proposals"] = pending_memory_proposals > 0
+        task.metadata_json = metadata
 
     def update_task(self, task_id: uuid.UUID, payload: TaskUpdate) -> Task:
         task = self.get_task(task_id)
@@ -76,18 +111,72 @@ class TaskService:
         for field in ("title", "description", "priority", "status"):
             value = getattr(payload, field)
             if value is not None:
-                setattr(task, field, value)
+                if field == "status":
+                    self.runtime.transition_task(
+                        task,
+                        to_status=value,
+                        actor_type=ActorType.HUMAN,
+                        actor_id="api",
+                        reason="task updated",
+                    )
+                else:
+                    setattr(task, field, value)
+        if task.parent_task_id is not None:
+            task.metadata_json = {**(task.metadata_json or {}), "edited_by_human": True}
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="task_updated",
+            actor_type=ActorType.HUMAN,
+            actor_id="api",
+            summary=f"Task updated: {task.title}",
+        )
         self.db.commit()
         self.db.refresh(task)
         return task
 
     def retry_task(self, task_id: uuid.UUID) -> Task:
         task = self.get_task(task_id)
-        if task.status not in {TaskStatus.FAILED, TaskStatus.BLOCKED}:
-            raise ConflictError("Only failed or blocked tasks can be retried")
-        task.status = TaskStatus.TODO
+        if task.status not in {TaskStatus.FAILED, TaskStatus.BLOCKED, TaskStatus.REVIEW}:
+            raise ConflictError("Only failed, blocked, or review tasks can be retried")
+        retry_limit = min(task.max_retries, self.runtime.settings.execution_max_retry_count_per_step)
+        if task.retry_count >= max(retry_limit - 1, 0):
+            task.blocked_reason = "retry_limit_reached"
+            self.runtime.transition_task(
+                task,
+                to_status=TaskStatus.REVIEW,
+                actor_type=ActorType.HUMAN,
+                actor_id="api",
+                reason="retry limit reached",
+                summary="Task moved to review after retry limit",
+            )
+            self.runtime.log_event(
+                task_id=task.id,
+                event_type="guardrail_triggered",
+                actor_type=ActorType.SYSTEM,
+                summary="Retry limit reached",
+                payload_json={"retry_count": task.retry_count, "retry_limit": retry_limit},
+            )
+            self.db.commit()
+            self.db.refresh(task)
+            raise ConflictError("Retry limit reached; human review required")
+        self.runtime.transition_task(
+            task,
+            to_status=TaskStatus.READY,
+            actor_type=ActorType.HUMAN,
+            actor_id="api",
+            reason="retry requested",
+        )
         task.retry_count += 1
         task.blocked_reason = None
+        task.lease_until = None
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="retry_triggered",
+            actor_type=ActorType.HUMAN,
+            actor_id="api",
+            summary="Task retry queued",
+            payload_json={"retry_count": task.retry_count},
+        )
         self.db.commit()
         self.db.refresh(task)
         return task
@@ -96,7 +185,73 @@ class TaskService:
         task = self.get_task(task_id)
         if TaskStatus.CANCELED not in ALLOWED_TASK_TRANSITIONS.get(task.status, set()):
             raise ConflictError(f"Task in status {task.status} cannot be canceled")
-        task.status = TaskStatus.CANCELED
+        self.runtime.transition_task(
+            task,
+            to_status=TaskStatus.CANCELED,
+            actor_type=ActorType.HUMAN,
+            actor_id="api",
+            reason="task canceled",
+        )
+        self.db.commit()
+        self.db.refresh(task)
+        return task
+
+    def review_task(self, task_id: uuid.UUID, payload: TaskReviewUpdate) -> Task:
+        task = self.get_task(task_id)
+        if task.status not in {TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.CANCELED}:
+            raise ConflictError("Only finished tasks can be reviewed")
+        task.goal_achieved = payload.goal_achieved
+        task.plan_quality = payload.plan_quality
+        task.memory_usefulness = payload.memory_usefulness
+        task.manual_rescue_needed = payload.manual_rescue_needed
+        task.unnecessary_subtask_count = payload.unnecessary_subtask_count
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="task_reviewed",
+            actor_type=ActorType.HUMAN,
+            actor_id="api",
+            summary="Task quality review recorded",
+            payload_json={
+                "goal_achieved": payload.goal_achieved.value,
+                "plan_quality": payload.plan_quality.value,
+                "memory_usefulness": payload.memory_usefulness.value,
+                "manual_rescue_needed": payload.manual_rescue_needed,
+                "unnecessary_subtask_count": payload.unnecessary_subtask_count,
+            },
+        )
+        self.db.commit()
+        self.db.refresh(task)
+        return task
+
+    def update_plan_snapshot(self, task_id: uuid.UUID, payload: TaskPlanSnapshotUpdate) -> Task:
+        task = self.get_task(task_id)
+        snapshot = dict(task.context_snapshot or {})
+        history = list(snapshot.get("plan_history", []))
+        history.append(
+            {
+                "reason": payload.reason,
+                "actor_id": payload.actor_id,
+                "current_plan": payload.current_plan,
+            }
+        )
+        if task.original_plan is None or payload.replace_original:
+            task.original_plan = payload.current_plan
+        task.current_plan = payload.current_plan
+        snapshot["plan_history"] = history
+        task.context_snapshot = snapshot
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="plan_snapshot_recorded",
+            actor_type=ActorType.HUMAN if payload.actor_id else ActorType.SYSTEM,
+            actor_id=payload.actor_id,
+            reason=payload.reason,
+            summary="Plan snapshot updated",
+            payload_json={
+                "replace_original": payload.replace_original,
+                "has_original_plan": task.original_plan is not None,
+                "history_length": len(history),
+            },
+        )
         self.db.commit()
         self.db.refresh(task)
         return task
@@ -105,7 +260,7 @@ class TaskService:
         parent = self.get_task(task_id)
         created: list[Task] = []
         for payload in payloads:
-            status = TaskStatus.TODO if not payload.depends_on else TaskStatus.PLANNED
+            status = TaskStatus.READY if not payload.depends_on else TaskStatus.DRAFT
             task = Task(
                 goal_id=parent.goal_id,
                 parent_task_id=task_id,
@@ -122,6 +277,14 @@ class TaskService:
                 self.tasks.add_dependency(
                     TaskDependency(task_id=task.id, depends_on_task_id=dep_id)
                 )
+            self.runtime.log_event(
+                task_id=task.id,
+                event_type="task_created",
+                actor_type=ActorType.HUMAN,
+                actor_id="api",
+                summary=f"Subtask created: {task.title}",
+                payload_json={"parent_task_id": str(task_id), "status": task.status.value},
+            )
             created.append(task)
         self.db.commit()
         for task in created:

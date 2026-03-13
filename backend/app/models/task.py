@@ -6,7 +6,16 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
-from app.models.enums import ApprovalStatus, RiskLevel, TaskStatus, TaskType, enum_values
+from app.models.enums import (
+    ApprovalStatus,
+    GoalAchieved,
+    MemoryUsefulness,
+    PlanQuality,
+    RiskLevel,
+    TaskStatus,
+    TaskType,
+    enum_values,
+)
 from app.models.mixins import MetadataMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
 
@@ -28,7 +37,7 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[TaskStatus] = mapped_column(
         Enum(TaskStatus, name="task_status", values_callable=enum_values),
-        default=TaskStatus.PLANNED,
+        default=TaskStatus.DRAFT,
         nullable=False,
         index=True,
     )
@@ -49,6 +58,8 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
     blocked_reason: Mapped[str | None] = mapped_column(Text)
     result_summary: Mapped[str | None] = mapped_column(Text)
     context_snapshot: Mapped[dict | None] = mapped_column(JSONB)
+    original_plan: Mapped[dict | None] = mapped_column(JSONB)
+    current_plan: Mapped[dict | None] = mapped_column(JSONB)
     needs_approval: Mapped[bool] = mapped_column(default=False, nullable=False)
     approval_status: Mapped[ApprovalStatus | None] = mapped_column(
         Enum(ApprovalStatus, name="approval_status", values_callable=enum_values)
@@ -59,6 +70,17 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
         DateTime(timezone=True),
         index=True,
     )
+    goal_achieved: Mapped[GoalAchieved | None] = mapped_column(
+        Enum(GoalAchieved, name="goal_achieved", values_callable=enum_values)
+    )
+    plan_quality: Mapped[PlanQuality | None] = mapped_column(
+        Enum(PlanQuality, name="plan_quality", values_callable=enum_values)
+    )
+    memory_usefulness: Mapped[MemoryUsefulness | None] = mapped_column(
+        Enum(MemoryUsefulness, name="memory_usefulness", values_callable=enum_values)
+    )
+    manual_rescue_needed: Mapped[bool | None]
+    unnecessary_subtask_count: Mapped[int | None] = mapped_column(Integer)
 
     goal: Mapped["Goal"] = relationship("Goal", back_populates="tasks")
     parent_task: Mapped["Task | None"] = relationship("Task", remote_side="Task.id")
@@ -76,6 +98,30 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
     )
     approvals: Mapped[list["ApprovalRequest"]] = relationship(
         "ApprovalRequest", back_populates="task", cascade="all, delete-orphan"
+    )
+    runs: Mapped[list["TaskRun"]] = relationship(
+        "TaskRun",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="TaskRun.run_number",
+    )
+    steps: Mapped[list["StepRun"]] = relationship(
+        "StepRun",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="StepRun.step_order",
+    )
+    audit_events: Mapped[list["AuditEvent"]] = relationship(
+        "AuditEvent",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="AuditEvent.created_at",
+    )
+    memory_records: Mapped[list["MemoryRecord"]] = relationship(
+        "MemoryRecord",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="MemoryRecord.created_at",
     )
 
 

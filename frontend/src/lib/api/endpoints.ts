@@ -1,4 +1,5 @@
 import {
+  AuditEventListResponse,
   ApprovalListResponse,
   ApprovalRequest,
   DemoExecuteResponse,
@@ -12,6 +13,7 @@ import {
   TaskContext,
   TaskCreateInput,
   TaskListResponse,
+  TaskReviewInput,
 } from "./types";
 import { apiRequest } from "./client";
 
@@ -124,8 +126,19 @@ export function cancelTask(taskId: string) {
   });
 }
 
+export function reviewTask(taskId: string, payload: TaskReviewInput) {
+  return apiRequest<Task>(`/tasks/${taskId}/review`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function getTaskContext(taskId: string) {
   return apiRequest<TaskContext>(`/tasks/${taskId}/context`);
+}
+
+export function listTaskAuditEvents(taskId: string) {
+  return apiRequest<AuditEventListResponse>(`/tasks/${taskId}/audit-events`);
 }
 
 export function listApprovalRequests(status?: string) {

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError
 from app.core.messages import msg
-from app.models.enums import ApprovalStatus, GoalStatus, RiskLevel, TaskStatus, TaskType
+from app.models.enums import ActorType, ApprovalStatus, GoalStatus, RiskLevel, TaskStatus, TaskType
 from app.repositories.task_repository import TaskRepository
 from app.schemas.approval import ApprovalRequestCreate
 from app.schemas.artifact import ArtifactCreate
@@ -18,6 +18,7 @@ from app.schemas.task import TaskResponse, TopLevelTaskCreate
 from app.services.approval_service import ApprovalService
 from app.services.execution_service import ExecutionService
 from app.services.goal_service import GoalService
+from app.services.runtime_service import RuntimeService
 from app.services.task_service import TaskService
 
 
@@ -29,6 +30,7 @@ class DemoService:
         self.execution = ExecutionService(db)
         self.task_repo = TaskRepository(db)
         self.approvals = ApprovalService(db)
+        self.runtime = RuntimeService(db)
 
     def plan_goal(self, goal_id: uuid.UUID, *, language: str = "en") -> DemoPlanResponse:
         goal = self.goals.get_goal(goal_id)
@@ -46,6 +48,14 @@ class DemoService:
             raise ConflictError("Demo planner already created tasks for this goal")
 
         created_tasks = self._create_demo_plan(goal_id, language=language)
+        for task in created_tasks:
+            self.runtime.log_event(
+                task_id=task.id,
+                event_type="plan_generated",
+                actor_type=ActorType.SYSTEM,
+                summary="Demo plan generated",
+                payload_json={"goal_id": str(goal_id)},
+            )
         if goal.status == GoalStatus.PLANNING:
             goal = self.goals.resume_goal(goal_id)
         else:
@@ -340,4 +350,8 @@ class DemoService:
             limit=1000,
             offset=0,
         )
-        return sum(1 for task in tasks if task.status in {TaskStatus.TODO, TaskStatus.PLANNED, TaskStatus.IN_PROGRESS})
+        return sum(
+            1
+            for task in tasks
+            if task.status in {TaskStatus.READY, TaskStatus.DRAFT, TaskStatus.RUNNING}
+        )

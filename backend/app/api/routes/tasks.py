@@ -7,6 +7,8 @@ from app.api.deps import get_db_session
 from app.schemas.task import (
     SubtaskCreate,
     TaskListResponse,
+    TaskPlanSnapshotUpdate,
+    TaskReviewUpdate,
     TaskResponse,
     TaskUpdate,
     TopLevelTaskCreate,
@@ -66,6 +68,24 @@ def retry_task(task_id: uuid.UUID, db: Session = Depends(get_db_session)) -> Tas
 @router.post("/{task_id}/cancel", response_model=TaskResponse)
 def cancel_task(task_id: uuid.UUID, db: Session = Depends(get_db_session)) -> TaskResponse:
     return TaskService(db).cancel_task(task_id)
+
+
+@router.post("/{task_id}/review", response_model=TaskResponse)
+def review_task(
+    task_id: uuid.UUID,
+    payload: TaskReviewUpdate,
+    db: Session = Depends(get_db_session),
+) -> TaskResponse:
+    return TaskService(db).review_task(task_id, payload)
+
+
+@router.post("/{task_id}/plan-snapshot", response_model=TaskResponse)
+def update_plan_snapshot(
+    task_id: uuid.UUID,
+    payload: TaskPlanSnapshotUpdate,
+    db: Session = Depends(get_db_session),
+) -> TaskResponse:
+    return TaskService(db).update_plan_snapshot(task_id, payload)
 
 
 @router.post(

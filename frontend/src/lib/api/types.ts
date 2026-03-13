@@ -8,10 +8,11 @@ export type GoalStatus =
   | "canceled";
 
 export type TaskStatus =
-  | "planned"
-  | "todo"
-  | "in_progress"
+  | "draft"
+  | "ready"
+  | "running"
   | "blocked"
+  | "review"
   | "done"
   | "failed"
   | "canceled";
@@ -62,7 +63,20 @@ export interface Task {
   started_at: string | null;
   finished_at: string | null;
   lease_until: string | null;
+  goal_achieved: "yes" | "no" | "partial" | null;
+  plan_quality: "good" | "acceptable" | "poor" | null;
+  memory_usefulness: "useful" | "noisy" | "not_needed" | null;
+  manual_rescue_needed: boolean | null;
+  unnecessary_subtask_count: number | null;
   metadata_json: Record<string, unknown>;
+}
+
+export interface TaskReviewInput {
+  goal_achieved: "yes" | "no" | "partial";
+  plan_quality: "good" | "acceptable" | "poor";
+  memory_usefulness: "useful" | "noisy" | "not_needed";
+  manual_rescue_needed: boolean;
+  unnecessary_subtask_count: number;
 }
 
 export interface GoalListResponse {
@@ -150,6 +164,84 @@ export interface TaskContext {
     needs_approval: boolean;
     status: ApprovalStatus | null;
   };
+  memory_used: MemoryRecord[];
+  memory_proposed: MemoryRecord[];
+  current_run?: {
+    id: string;
+    run_number: number;
+    status: string;
+    final_outcome: string | null;
+    replan_count: number;
+    started_at: string;
+    finished_at: string | null;
+    trace_summary: {
+      retrieved_memory_ids: string[];
+      proposed_memory_ids: string[];
+      artifact_ids: string[];
+      final_outcome: string | null;
+    };
+  } | null;
+  latest_step?: {
+    id: string;
+    step_order: number;
+    step_type: string;
+    status: string;
+    input_summary: string | null;
+    output_summary: string | null;
+    retry_count: number;
+    started_at: string;
+    finished_at: string | null;
+    error_code: string | null;
+    error_message: string | null;
+    requires_human: boolean;
+    suggested_next_action: string | null;
+    tool_names: string[];
+    artifact_ids: string[];
+    result_payload: Record<string, unknown>;
+  } | null;
+}
+
+export interface AuditEvent {
+  id: string;
+  task_id: string;
+  task_run_id: string | null;
+  step_run_id: string | null;
+  event_type: string;
+  actor_type: "system" | "agent" | "human";
+  actor_id: string | null;
+  reason: string | null;
+  summary: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AuditEventListResponse {
+  items: AuditEvent[];
+}
+
+export interface MemoryRecord {
+  id: string;
+  task_id: string;
+  task_run_id: string | null;
+  direction: "retrieved" | "proposed";
+  external_id: string | null;
+  item_type: string;
+  statement: string;
+  confidence: string | null;
+  provenance: string | null;
+  source_ids: string[];
+  artifact_refs: string[];
+  candidate_status:
+    | "pending_review"
+    | "shortlisted"
+    | "accepted"
+    | "rejected"
+    | "superseded"
+    | null;
+  evidence_ref: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface GoalCreateInput {

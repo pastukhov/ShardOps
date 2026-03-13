@@ -181,6 +181,7 @@ a {
 }
 
 .status-active,
+.status-ready,
 .status-done,
 .status-approved {
   color: var(--ok);
@@ -188,10 +189,13 @@ a {
 
 .status-paused,
 .status-pending,
-.status-blocked {
+.status-blocked,
+.status-review,
+.status-running {
   color: var(--warn);
 }
 
+.status-draft,
 .status-failed,
 .status-canceled,
 .status-rejected {
@@ -222,8 +226,10 @@ a {
 
 .control-form input,
 .control-form textarea,
+.control-form select,
 .compact-form input,
 .compact-form textarea,
+.compact-form select,
 .search-field input {
   width: 100%;
   border: 1px solid var(--line);
@@ -231,6 +237,16 @@ a {
   background: rgba(255, 255, 255, 0.04);
   color: var(--text);
   padding: 14px 16px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.checkbox-row input {
+  width: auto;
 }
 
 .control-form textarea,
@@ -499,6 +515,29 @@ a {
 }
 
 .filter-pill-active {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: rgba(240, 108, 46, 0.4);
+}
+
+.filter-chip-row,
+.signal-row,
+.candidate-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.filter-chip,
+.signal-chip {
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+}
+
+.filter-chip.active {
   background: var(--accent-soft);
   color: var(--text);
   border-color: rgba(240, 108, 46, 0.4);

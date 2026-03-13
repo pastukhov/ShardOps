@@ -7,12 +7,24 @@ from app.core.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError
 from app.core.messages import msg
 from app.models.artifact import Artifact
-from app.models.enums import LogSource, TaskStatus
+from app.models.enums import (
+    ActorType,
+    LogSource,
+    MemoryDirection,
+    StepRunStatus,
+    TaskRunStatus,
+    TaskStatus,
+)
 from app.models.execution_log import ExecutionLog
 from app.models.task import Task, TaskDependency
 from app.repositories.task_repository import TaskRepository
 from app.schemas.artifact import ArtifactCreate
 from app.schemas.execution import (
+    AuditEventListResponse,
+    AuditEventResponse,
+    MemoryStatusRefreshResponse,
+    PlanSnapshotResponse,
+    StepRunSummary,
     TaskBlockRequest,
     TaskCompleteRequest,
     TaskContextGoal,
@@ -20,14 +32,21 @@ from app.schemas.execution import (
     TaskContextTask,
     TaskFailRequest,
     TaskFinalizeResponse,
+    TaskRunListResponse,
+    TaskRunResponse,
+    TaskRunSummary,
 )
 from app.schemas.log import LogCreate
+from app.services.runtime_service import RuntimeService
+from app.services.memory_service import MemoryReadCheckpoint, MemoryService
 
 
 class ExecutionService:
     def __init__(self, db: Session) -> None:
         self.db = db
         self.tasks = TaskRepository(db)
+        self.runtime = RuntimeService(db)
+        self.memory = MemoryService(db)
         self.settings = get_settings()
 
     def lease_next_task(
@@ -41,10 +60,18 @@ class ExecutionService:
         lease_until = datetime.now(timezone.utc) + timedelta(
             seconds=self.settings.lease_duration_seconds
         )
-        task.status = TaskStatus.IN_PROGRESS
+        self.runtime.transition_task(
+            task,
+            to_status=TaskStatus.RUNNING,
+            actor_type=ActorType.AGENT,
+            actor_id=agent_id,
+            reason="task leased",
+            summary="Task leased to executor",
+        )
         task.assignee_agent = agent_id
         task.lease_until = lease_until
         task.started_at = task.started_at or datetime.now(timezone.utc)
+        self.runtime.ensure_active_run(task, agent_id=agent_id)
         self.db.commit()
         self.db.refresh(task)
         return task, lease_until
@@ -53,6 +80,7 @@ class ExecutionService:
         task = self.tasks.get(task_id)
         if task is None:
             raise NotFoundError(f"Task {task_id} not found")
+        self.runtime.enforce_timeout_policy(task)
         goal = task.goal
         dep_rows = self.db.query(TaskDependency).filter(TaskDependency.task_id == task.id).all()
         dependencies: list[dict[str, str | uuid.UUID]] = []
@@ -77,6 +105,19 @@ class ExecutionService:
             f"{log.level}: {log.message}"
             for log in self.tasks.logs_for_task(task_id, limit=20)
         ]
+        latest_run = self.runtime.list_runs(task_id)
+        current_run = latest_run[0] if latest_run else None
+        latest_step = current_run.steps[-1] if current_run and current_run.steps else None
+        if self.settings.memory_mcp_enabled:
+            self.memory.refresh_candidate_statuses(
+                task=task,
+                task_run=current_run,
+            )
+        memory_used = self.runtime.list_memory_records(task_id, direction=MemoryDirection.RETRIEVED)
+        memory_proposed = self.runtime.list_memory_records(
+            task_id,
+            direction=MemoryDirection.PROPOSED,
+        )
         return TaskContextResponse(
             goal=TaskContextGoal(
                 id=goal.id,
@@ -99,6 +140,26 @@ class ExecutionService:
                 "needs_approval": task.needs_approval,
                 "status": task.approval_status,
             },
+            plans=PlanSnapshotResponse(
+                original_plan=task.original_plan,
+                current_plan=task.current_plan,
+                history=list((task.context_snapshot or {}).get("plan_history", [])),
+                diff=self._build_plan_diff(task.original_plan, task.current_plan),
+            ),
+            memory_used=memory_used,
+            memory_proposed=memory_proposed,
+            current_run=TaskRunSummary.model_validate(current_run) if current_run else None,
+            latest_step=StepRunSummary.model_validate(latest_step) if latest_step else None,
+        )
+
+    def list_runs(self, task_id: uuid.UUID) -> TaskRunListResponse:
+        runs = self.runtime.list_runs(task_id)
+        return TaskRunListResponse(items=[TaskRunResponse.model_validate(item) for item in runs])
+
+    def list_audit_events(self, task_id: uuid.UUID) -> AuditEventListResponse:
+        events = self.runtime.list_audit_events(task_id)
+        return AuditEventListResponse(
+            items=[AuditEventResponse.model_validate(item) for item in events]
         )
 
     def append_log(self, task_id: uuid.UUID, payload: LogCreate) -> ExecutionLog:
@@ -113,6 +174,21 @@ class ExecutionService:
             metadata_json=payload.metadata_json,
         )
         self.db.add(log)
+        task_run = self.runtime.get_active_run(task.id)
+        step_run = self.runtime.get_open_step(task_run.id) if task_run else None
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="log_recorded",
+            actor_type=ActorType.SYSTEM,
+            reason="execution log recorded",
+            summary=payload.message,
+            payload_json={
+                "level": str(payload.level),
+                "source": str(payload.source or LogSource.SYSTEM),
+            },
+            task_run_id=task_run.id if task_run else None,
+            step_run_id=step_run.id if step_run else None,
+        )
         self.db.commit()
         self.db.refresh(log)
         return log
@@ -123,6 +199,25 @@ class ExecutionService:
             raise NotFoundError(f"Task {task_id} not found")
         artifact = Artifact(task_id=task_id, **payload.model_dump())
         self.db.add(artifact)
+        self.db.flush()
+        task_run = self.runtime.get_active_run(task.id)
+        step_run = self.runtime.get_open_step(task_run.id) if task_run else None
+        if step_run is not None and str(artifact.id) not in step_run.artifact_ids:
+            step_run.artifact_ids = [*step_run.artifact_ids, str(artifact.id)]
+            self.runtime.refresh_run_trace(task_run.id)
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="artifact_created",
+            actor_type=ActorType.SYSTEM,
+            reason="artifact attached",
+            summary=artifact.summary or artifact.name,
+            payload_json={
+                "artifact_id": str(artifact.id),
+                "artifact_type": artifact.artifact_type.value,
+            },
+            task_run_id=task_run.id if task_run else None,
+            step_run_id=step_run.id if step_run else None,
+        )
         self.db.commit()
         self.db.refresh(artifact)
         return artifact
@@ -131,17 +226,32 @@ class ExecutionService:
         task = self.tasks.get(task_id)
         if task is None:
             raise NotFoundError(f"Task {task_id} not found")
-        if task.status != TaskStatus.IN_PROGRESS:
-            raise ConflictError("Only in-progress tasks can be completed")
-        task.status = TaskStatus.DONE
+        if task.status != TaskStatus.RUNNING:
+            raise ConflictError("Only running tasks can be completed")
+
+        task_run, step_run = self.runtime.ensure_active_run(task, agent_id=task.assignee_agent)
         task.result_summary = payload.summary
-        task.finished_at = datetime.now(timezone.utc)
         task.lease_until = None
+        self.runtime.transition_task(
+            task,
+            to_status=TaskStatus.DONE,
+            actor_type=ActorType.AGENT,
+            actor_id=task.assignee_agent,
+            reason="task completed",
+            summary=payload.summary,
+        )
+
         created_tasks: list[Task] = []
+        artifact_ids: list[str] = []
         for artifact_payload in payload.artifacts:
-            self.db.add(Artifact(task_id=task_id, **artifact_payload.model_dump()))
+            artifact = Artifact(task_id=task_id, **artifact_payload.model_dump())
+            self.db.add(artifact)
+            self.db.flush()
+            artifact_ids.append(str(artifact.id))
+            if str(artifact.id) not in step_run.artifact_ids:
+                step_run.artifact_ids = [*step_run.artifact_ids, str(artifact.id)]
         for new_task in payload.new_tasks:
-            status = TaskStatus.TODO if not new_task.depends_on else TaskStatus.PLANNED
+            status = TaskStatus.READY if not new_task.depends_on else TaskStatus.DRAFT
             created = Task(
                 goal_id=task.goal_id,
                 parent_task_id=task.id,
@@ -150,14 +260,52 @@ class ExecutionService:
                 priority=new_task.priority,
                 task_type=new_task.task_type,
                 risk_level=new_task.risk_level,
-                metadata_json=new_task.metadata_json,
+                metadata_json={**new_task.metadata_json, "created_via": "agent"},
                 status=status,
             )
             self.db.add(created)
             self.db.flush()
+            self.runtime.log_event(
+                task_id=created.id,
+                event_type="task_created",
+                actor_type=ActorType.AGENT,
+                actor_id=task.assignee_agent,
+                summary=f"Generated subtask: {created.title}",
+                payload_json={"status": status.value, "parent_task_id": str(task.id)},
+            )
             for dep_id in new_task.depends_on:
                 self.db.add(TaskDependency(task_id=created.id, depends_on_task_id=dep_id))
             created_tasks.append(created)
+
+        self.runtime.finalize_step_and_run(
+            task,
+            task_run=task_run,
+            step_run=step_run,
+            actor_type=ActorType.AGENT,
+            actor_id=task.assignee_agent,
+            reason="task completed",
+            step_status=StepRunStatus.SUCCESS,
+            run_status=TaskRunStatus.DONE,
+            summary=payload.summary,
+            result_payload={
+                "status": "success",
+                "summary": payload.summary,
+                "artifacts": artifact_ids,
+                "artifact_ids": artifact_ids,
+                "logs": [],
+                "error_code": None,
+                "error_message": None,
+                "requires_human": False,
+                "suggested_next_action": "continue_queue",
+            },
+        )
+        self.memory.propose_completion_summary(
+            task=task,
+            task_run=task_run,
+            step_run=step_run,
+            artifact_refs=artifact_ids,
+        )
+        self.runtime.refresh_run_trace(task_run.id)
         self.db.commit()
         self.db.refresh(task)
         for created in created_tasks:
@@ -168,10 +316,157 @@ class ExecutionService:
         task = self.tasks.get(task_id)
         if task is None:
             raise NotFoundError(f"Task {task_id} not found")
-        task.status = TaskStatus.FAILED
+        task_run, step_run = self.runtime.ensure_active_run(task, agent_id=task.assignee_agent)
         task.result_summary = payload.summary
-        task.finished_at = datetime.now(timezone.utc)
         task.lease_until = None
+        escalated = task.retry_count >= self.settings.execution_repeated_failure_threshold
+        next_status = TaskStatus.REVIEW if escalated else TaskStatus.FAILED
+        next_run_status = TaskRunStatus.REVIEW if escalated else TaskRunStatus.FAILED
+        next_step_status = StepRunStatus.REVIEW if escalated else StepRunStatus.FAILED
+        next_action = "request_human_review" if escalated else "retry_task"
+        failure_reason = "repeated failure escalation" if escalated else "task failed"
+        self.runtime.transition_task(
+            task,
+            to_status=next_status,
+            actor_type=ActorType.AGENT,
+            actor_id=task.assignee_agent,
+            reason=failure_reason,
+            summary=payload.summary,
+        )
+        self.runtime.finalize_step_and_run(
+            task,
+            task_run=task_run,
+            step_run=step_run,
+            actor_type=ActorType.AGENT,
+            actor_id=task.assignee_agent,
+            reason=failure_reason,
+            step_status=next_step_status,
+            run_status=next_run_status,
+            summary=payload.summary,
+            result_payload={
+                "status": "partial" if escalated else "failed",
+                "summary": payload.summary,
+                "artifacts": [],
+                "logs": [],
+                "error_code": "repeated_failure" if escalated else "task_failed",
+                "error_message": payload.summary,
+                "requires_human": escalated,
+                "suggested_next_action": next_action,
+            },
+        )
+        self.memory.propose_failure_summary(
+            task=task,
+            task_run=task_run,
+            step_run=step_run,
+        )
+        self.runtime.refresh_run_trace(task_run.id)
+        self.db.commit()
+        self.db.refresh(task)
+        return task
+
+    def refresh_memory_context(
+        self,
+        task_id: uuid.UUID,
+        *,
+        actor_id: str | None,
+        reason: str,
+        artifact_refs: list[str] | None = None,
+        subtask_context: str | None = None,
+    ) -> list:
+        task = self.tasks.get(task_id)
+        if task is None:
+            raise NotFoundError(f"Task {task_id} not found")
+        task_run = self.runtime.get_active_run(task.id) or self.runtime.get_latest_run(task.id)
+        step_run = self.runtime.get_open_step(task_run.id) if task_run else None
+        records = self.memory.retrieve_for_checkpoint(
+            task=task,
+            task_run=task_run,
+            step_run=step_run,
+            checkpoint=MemoryReadCheckpoint.EXPLICIT_HUMAN_REQUEST,
+            actor_id=actor_id,
+            artifact_refs=artifact_refs,
+            subtask_context=subtask_context,
+        )
+        self.runtime.log_event(
+            task_id=task.id,
+            task_run_id=task_run.id if task_run else None,
+            step_run_id=step_run.id if step_run else None,
+            event_type="memory_refresh_requested",
+            actor_type=ActorType.HUMAN,
+            actor_id=actor_id,
+            reason=reason,
+            summary="Memory context refreshed",
+            payload_json={
+                "artifact_refs": artifact_refs or [],
+                "retrieved_count": len(records),
+            },
+        )
+        self.db.commit()
+        return records
+
+    def refresh_memory_candidate_statuses(
+        self,
+        task_id: uuid.UUID,
+        *,
+        actor_id: str | None,
+    ) -> MemoryStatusRefreshResponse:
+        task = self.tasks.get(task_id)
+        if task is None:
+            raise NotFoundError(f"Task {task_id} not found")
+        task_run = self.runtime.get_active_run(task.id) or self.runtime.get_latest_run(task.id)
+        records = self.memory.refresh_candidate_statuses(
+            task=task,
+            task_run=task_run,
+            actor_id=actor_id,
+        )
+        self.runtime.refresh_run_trace(task_run.id) if task_run else None
+        self.db.commit()
+        return MemoryStatusRefreshResponse(items=records)
+
+    def _build_plan_diff(self, original_plan: dict | None, current_plan: dict | None) -> dict:
+        original_steps = self._plan_steps(original_plan)
+        current_steps = self._plan_steps(current_plan)
+        original_set = set(original_steps)
+        current_set = set(current_steps)
+        return {
+            "added_steps": [step for step in current_steps if step not in original_set],
+            "removed_steps": [step for step in original_steps if step not in current_set],
+        }
+
+    def _plan_steps(self, plan: dict | None) -> list[str]:
+        if not isinstance(plan, dict):
+            return []
+        steps = plan.get("steps")
+        if isinstance(steps, list):
+            return [str(step) for step in steps]
+        return []
+
+    def resume_task(self, task_id: uuid.UUID, *, actor_id: str | None, reason: str) -> Task:
+        task = self.runtime.resume_task(task_id, actor_id=actor_id, reason=reason)
+        task_run = self.runtime.get_active_run(task.id) or self.runtime.get_latest_run(task.id)
+        step_run = self.runtime.get_open_step(task_run.id) if task_run else None
+        self.memory.retrieve_for_checkpoint(
+            task=task,
+            task_run=task_run,
+            step_run=step_run,
+            checkpoint=MemoryReadCheckpoint.BEFORE_RESUME,
+            actor_id=actor_id,
+        )
+        self.db.commit()
+        self.db.refresh(task)
+        return task
+
+    def replan_task(self, task_id: uuid.UUID, *, actor_id: str | None, reason: str) -> Task:
+        task = self.runtime.replan_task(task_id, actor_id=actor_id, reason=reason)
+        task_run = self.runtime.get_active_run(task.id) or self.runtime.get_latest_run(task.id)
+        step_run = self.runtime.get_open_step(task_run.id) if task_run else None
+        self.memory.retrieve_for_checkpoint(
+            task=task,
+            task_run=task_run,
+            step_run=step_run,
+            checkpoint=MemoryReadCheckpoint.BEFORE_REPLAN,
+            actor_id=actor_id,
+        )
         self.db.commit()
         self.db.refresh(task)
         return task
@@ -180,9 +475,38 @@ class ExecutionService:
         task = self.tasks.get(task_id)
         if task is None:
             raise NotFoundError(f"Task {task_id} not found")
-        task.status = TaskStatus.BLOCKED
+        task_run, step_run = self.runtime.ensure_active_run(task, agent_id=task.assignee_agent)
         task.blocked_reason = payload.reason
         task.lease_until = None
+        self.runtime.transition_task(
+            task,
+            to_status=TaskStatus.BLOCKED,
+            actor_type=ActorType.AGENT,
+            actor_id=task.assignee_agent,
+            reason=payload.reason,
+            summary=payload.reason,
+        )
+        self.runtime.finalize_step_and_run(
+            task,
+            task_run=task_run,
+            step_run=step_run,
+            actor_type=ActorType.AGENT,
+            actor_id=task.assignee_agent,
+            reason=payload.reason,
+            step_status=StepRunStatus.BLOCKED,
+            run_status=TaskRunStatus.BLOCKED,
+            summary=payload.reason,
+            result_payload={
+                "status": "partial",
+                "summary": payload.reason,
+                "artifacts": [],
+                "logs": [],
+                "error_code": "task_blocked",
+                "error_message": payload.reason,
+                "requires_human": True,
+                "suggested_next_action": "resume_task",
+            },
+        )
         self.db.commit()
         self.db.refresh(task)
         return task

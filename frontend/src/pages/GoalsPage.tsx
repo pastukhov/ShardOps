@@ -21,9 +21,23 @@ interface GoalTaskSummary {
   done: number;
   open: number;
   blocked: number;
+  failed: number;
   pendingApprovals: number;
+  runningTooLong: number;
+  waitingForHuman: number;
+  retrying: number;
+  pendingMemoryProposals: number;
   progress: number;
 }
+
+type OperationalFilter =
+  | "all"
+  | "runningTooLong"
+  | "blocked"
+  | "failed"
+  | "waitingForHuman"
+  | "retrying"
+  | "pendingMemoryProposals";
 
 const initialFormState: GoalFormState = {
   title: "",
@@ -37,6 +51,7 @@ export function GoalsPage() {
   const queryClient = useQueryClient();
   const [formState, setFormState] = useState<GoalFormState>(initialFormState);
   const [filter, setFilter] = useState("");
+  const [operationalFilter, setOperationalFilter] = useState<OperationalFilter>("all");
   const [mutationError, setMutationError] = useState<string | null>(null);
   const deferredFilter = useDeferredValue(filter);
   const [, startTransition] = useTransition();
@@ -69,26 +84,52 @@ export function GoalsPage() {
   const taskSummaryByGoal = useMemo(() => {
     const map = new Map<string, GoalTaskSummary>();
     for (const task of tasksQuery.data?.items ?? []) {
-      const current = map.get(task.goal_id) ?? {
-        total: 0,
-        done: 0,
-        open: 0,
-        blocked: 0,
-        pendingApprovals: 0,
-        progress: 0,
-      };
+        const current = map.get(task.goal_id) ?? {
+          total: 0,
+          done: 0,
+          open: 0,
+          blocked: 0,
+          failed: 0,
+          pendingApprovals: 0,
+          runningTooLong: 0,
+          waitingForHuman: 0,
+          retrying: 0,
+          pendingMemoryProposals: 0,
+          progress: 0,
+        };
       current.total += 1;
-      if (task.status === "done") {
-        current.done += 1;
-      } else if (task.status === "blocked") {
-        current.blocked += 1;
-      } else if (task.status !== "canceled") {
-        current.open += 1;
-      }
-      if (task.approval_status === "pending") {
-        current.pendingApprovals += 1;
-      }
-      current.progress = current.total > 0 ? (current.done / current.total) * 100 : 0;
+        if (task.status === "done") {
+          current.done += 1;
+        } else if (task.status === "blocked") {
+          current.blocked += 1;
+        } else if (task.status === "failed") {
+          current.failed += 1;
+        } else if (task.status !== "canceled") {
+          current.open += 1;
+        }
+        if (task.approval_status === "pending") {
+          current.pendingApprovals += 1;
+        }
+        if (
+          task.status === "running"
+          && task.started_at
+          && Date.now() - new Date(task.started_at).getTime() > 30 * 60 * 1000
+        ) {
+          current.runningTooLong += 1;
+        }
+        if (task.status === "review" || task.needs_approval || task.approval_status === "pending") {
+          current.waitingForHuman += 1;
+        }
+        if (task.retry_count > 0) {
+          current.retrying += 1;
+        }
+        if (task.metadata_json?.has_pending_memory_proposals === true) {
+          current.pendingMemoryProposals += 1;
+        }
+        if (typeof task.metadata_json?.pending_memory_proposals === "number") {
+          current.pendingMemoryProposals += Number(task.metadata_json.pending_memory_proposals);
+        }
+        current.progress = current.total > 0 ? (current.done / current.total) * 100 : 0;
       map.set(task.goal_id, current);
     }
     return map;
@@ -97,14 +138,33 @@ export function GoalsPage() {
   const filteredGoals = useMemo(() => {
     const normalizedFilter = deferredFilter.trim().toLowerCase();
     const items = goalsQuery.data?.items ?? [];
+    const filteredByOps = items.filter((goal) => {
+      const summary = taskSummaryByGoal.get(goal.id);
+      switch (operationalFilter) {
+        case "runningTooLong":
+          return (summary?.runningTooLong ?? 0) > 0;
+        case "blocked":
+          return (summary?.blocked ?? 0) > 0;
+        case "failed":
+          return (summary?.failed ?? 0) > 0;
+        case "waitingForHuman":
+          return (summary?.waitingForHuman ?? 0) > 0;
+        case "retrying":
+          return (summary?.retrying ?? 0) > 0;
+        case "pendingMemoryProposals":
+          return (summary?.pendingMemoryProposals ?? 0) > 0;
+        default:
+          return true;
+      }
+    });
     if (!normalizedFilter) {
-      return items;
+      return filteredByOps;
     }
-    return items.filter((goal) => {
+    return filteredByOps.filter((goal) => {
       const haystack = `${goal.title} ${goal.description} ${goal.status}`.toLowerCase();
       return haystack.includes(normalizedFilter);
     });
-  }, [deferredFilter, goalsQuery.data?.items]);
+  }, [deferredFilter, goalsQuery.data?.items, operationalFilter, taskSummaryByGoal]);
 
   function handleCreateGoal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -192,13 +252,35 @@ export function GoalsPage() {
 
       <section className="toolbar-card">
         <label className="search-field">
-          <span className="eyebrow">{t("goals.filter")}</span>
+          <span className="eyebrow">{t("goals.filterLabel")}</span>
           <input
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             placeholder={t("goals.filterPlaceholder")}
           />
         </label>
+        <div className="filter-chip-row" aria-label={t("goals.operationalFilters")}>
+          {(
+            [
+              "all",
+              "runningTooLong",
+              "blocked",
+              "failed",
+              "waitingForHuman",
+              "retrying",
+              "pendingMemoryProposals",
+            ] as OperationalFilter[]
+          ).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={value === operationalFilter ? "filter-chip active" : "filter-chip"}
+              onClick={() => setOperationalFilter(value)}
+            >
+              {t(`goals.filter.${value}`)}
+            </button>
+          ))}
+        </div>
       </section>
 
       {isLoading ? (
@@ -276,6 +358,28 @@ function GoalCard({
       <div>
         <h3>{goal.title}</h3>
         <p>{goal.description}</p>
+        {summary ? (
+          <div className="signal-row">
+            {summary.runningTooLong > 0 ? (
+              <span className="signal-chip">{t("goals.signal.runningTooLong")}</span>
+            ) : null}
+            {summary.blocked > 0 ? (
+              <span className="signal-chip">{t("goals.signal.blocked")}</span>
+            ) : null}
+            {summary.failed > 0 ? (
+              <span className="signal-chip">{t("goals.signal.failed")}</span>
+            ) : null}
+            {summary.waitingForHuman > 0 ? (
+              <span className="signal-chip">{t("goals.signal.waitingForHuman")}</span>
+            ) : null}
+            {summary.retrying > 0 ? (
+              <span className="signal-chip">{t("goals.signal.retrying")}</span>
+            ) : null}
+            {summary.pendingMemoryProposals > 0 ? (
+              <span className="signal-chip">{t("goals.signal.pendingMemoryProposals")}</span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <dl className="metric-grid">
         <div>
@@ -297,6 +401,10 @@ function GoalCard({
         <div>
           <dt>{t("goals.pendingApprovals")}</dt>
           <dd>{summary?.pendingApprovals ?? 0}</dd>
+        </div>
+        <div>
+          <dt>{t("goals.failed")}</dt>
+          <dd>{summary?.failed ?? 0}</dd>
         </div>
         <div>
           <dt>{t("goalDetails.statusLabel")}</dt>

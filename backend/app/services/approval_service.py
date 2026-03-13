@@ -5,10 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError
 from app.models.approval_request import ApprovalRequest
-from app.models.enums import ApprovalStatus
+from app.models.enums import ActorType, ApprovalStatus, TaskStatus
 from app.repositories.approval_repository import ApprovalRepository
 from app.repositories.task_repository import TaskRepository
 from app.schemas.approval import ApprovalRequestCreate
+from app.services.runtime_service import RuntimeService
 
 
 class ApprovalService:
@@ -16,6 +17,7 @@ class ApprovalService:
         self.db = db
         self.approvals = ApprovalRepository(db)
         self.tasks = TaskRepository(db)
+        self.runtime = RuntimeService(db)
 
     def create_request(self, task_id: uuid.UUID, payload: ApprovalRequestCreate) -> ApprovalRequest:
         task = self.tasks.get(task_id)
@@ -23,6 +25,14 @@ class ApprovalService:
             raise NotFoundError(f"Task {task_id} not found")
         task.needs_approval = True
         task.approval_status = ApprovalStatus.PENDING
+        self.runtime.transition_task(
+            task,
+            to_status=TaskStatus.REVIEW,
+            actor_type=ActorType.SYSTEM,
+            actor_id=None,
+            reason="approval requested",
+            summary=payload.reason,
+        )
         request = ApprovalRequest(
             task_id=task_id,
             reason=payload.reason,
@@ -30,6 +40,13 @@ class ApprovalService:
             status=ApprovalStatus.PENDING,
         )
         self.approvals.create(request)
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="approval_requested",
+            actor_type=ActorType.SYSTEM,
+            summary=payload.requested_action,
+            payload_json={"approval_status": request.status.value},
+        )
         self.db.commit()
         self.db.refresh(request)
         return request
@@ -50,6 +67,21 @@ class ApprovalService:
         if task:
             task.needs_approval = False
             task.approval_status = ApprovalStatus.APPROVED
+            if task.status == TaskStatus.REVIEW:
+                self.runtime.transition_task(
+                    task,
+                    to_status=TaskStatus.READY,
+                    actor_type=ActorType.HUMAN,
+                    actor_id=resolved_by,
+                    reason="approval approved",
+                )
+            self.runtime.log_event(
+                task_id=task.id,
+                event_type="approval_approved",
+                actor_type=ActorType.HUMAN,
+                actor_id=resolved_by,
+                summary=request.requested_action,
+            )
         self.db.commit()
         self.db.refresh(request)
         return request
@@ -66,6 +98,22 @@ class ApprovalService:
         task = self.tasks.get(request.task_id)
         if task:
             task.approval_status = ApprovalStatus.REJECTED
+            if task.status == TaskStatus.REVIEW:
+                self.runtime.transition_task(
+                    task,
+                    to_status=TaskStatus.BLOCKED,
+                    actor_type=ActorType.HUMAN,
+                    actor_id=resolved_by,
+                    reason="approval rejected",
+                )
+                task.blocked_reason = request.reason
+            self.runtime.log_event(
+                task_id=task.id,
+                event_type="approval_rejected",
+                actor_type=ActorType.HUMAN,
+                actor_id=resolved_by,
+                summary=request.reason,
+            )
         self.db.commit()
         self.db.refresh(request)
         return request
