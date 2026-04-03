@@ -127,7 +127,7 @@ def test_observability_metrics_include_runtime_and_memory_signals(client, fake_m
     assert body["review"]["manual_rescue_needed_count"] == 1
 
 
-def test_retry_limit_guardrail_requires_human_review(client):
+def test_retry_limit_guardrail_requires_human_intervention(client):
     goal_id = _create_goal(client, "Retry guard goal")
     task_id = _create_task(client, goal_id, "Retry guarded task")
 
@@ -152,10 +152,10 @@ def test_retry_limit_guardrail_requires_human_review(client):
     retry_response = client.post(f"/api/tasks/{task_id}/retry")
 
     assert retry_response.status_code == 409
-    assert retry_response.json()["detail"] == "Retry limit reached; human review required"
+    assert retry_response.json()["detail"] == "Retry limit reached; human intervention required"
 
 
-def test_timeout_guardrail_moves_running_task_to_review(client, session_factory):
+def test_timeout_guardrail_moves_running_task_to_blocked(client, session_factory):
     goal_id = _create_goal(client, "Timeout goal")
     task_id = _create_task(client, goal_id, "Timeout task")
     client.post("/api/executor/next-task", json={"agent_id": "test-agent"})
@@ -176,7 +176,7 @@ def test_timeout_guardrail_moves_running_task_to_review(client, session_factory)
     task_response = client.get(f"/api/tasks/{task_id}")
 
     assert context_response.status_code == 409
-    assert context_response.json()["detail"] == "Execution timeout reached; human review required"
+    assert context_response.json()["detail"] == "Execution timeout reached; human intervention required"
     assert task_response.status_code == 200
-    assert task_response.json()["status"] == "review"
+    assert task_response.json()["status"] == "blocked"
     assert task_response.json()["blocked_reason"] == "execution_timeout"

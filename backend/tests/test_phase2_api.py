@@ -107,9 +107,9 @@ def test_goal_cancel_updates_task_list(client):
     tasks_response = client.get(f"/api/tasks?goal_id={goal_id}")
 
     assert cancel_response.status_code == 200
-    assert cancel_response.json()["status"] == "canceled"
+    assert cancel_response.json()["status"] == "cancelled"
     assert tasks_response.status_code == 200
-    assert tasks_response.json()["items"][0]["status"] == "canceled"
+    assert tasks_response.json()["items"][0]["status"] == "cancelled"
 
 
 def test_approval_queue_lists_and_resolves_requests(client):
@@ -304,9 +304,9 @@ def test_runtime_creates_run_step_and_audit_history(client):
     assert complete_response.json()["task"]["status"] == "done"
     assert runs_response.status_code == 200
     assert len(runs_response.json()["items"]) == 1
-    assert runs_response.json()["items"][0]["status"] == "done"
+    assert runs_response.json()["items"][0]["status"] == "succeeded"
     assert len(runs_response.json()["items"][0]["steps"]) == 1
-    assert runs_response.json()["items"][0]["steps"][0]["status"] == "success"
+    assert runs_response.json()["items"][0]["steps"][0]["status"] == "succeeded"
     assert audit_response.status_code == 200
     assert {item["event_type"] for item in audit_response.json()["items"]} >= {
         "task_status_changed",
@@ -316,8 +316,8 @@ def test_runtime_creates_run_step_and_audit_history(client):
         "run_finished",
     }
     assert context_response.status_code == 200
-    assert context_response.json()["current_run"]["status"] == "done"
-    assert context_response.json()["latest_step"]["status"] == "success"
+    assert context_response.json()["current_run"]["status"] == "succeeded"
+    assert context_response.json()["latest_step"]["status"] == "succeeded"
 
 
 def test_task_can_be_paused_replanned_and_resumed(client):
@@ -364,9 +364,9 @@ def test_task_can_be_paused_replanned_and_resumed(client):
     runs_response = client.get(f"/api/tasks/{task_id}/runs")
 
     assert pause_response.status_code == 200
-    assert pause_response.json()["status"] == "review"
+    assert pause_response.json()["status"] == "blocked"
     assert replan_response.status_code == 200
-    assert replan_response.json()["status"] == "review"
+    assert replan_response.json()["status"] == "blocked"
     assert resume_response.status_code == 200
     assert resume_response.json()["status"] == "ready"
     assert runs_response.status_code == 200
@@ -967,7 +967,7 @@ def test_guardrails_limit_retries_replans_and_escalate_repeated_failures(
         json={
             "goal_id": goal_id,
             "title": "Escalated failure",
-            "description": "Should move to review after repeated failure",
+            "description": "Should move to blocked after repeated failure",
             "priority": 40,
             "task_type": "verification",
             "risk_level": "guarded",
@@ -995,7 +995,7 @@ def test_guardrails_limit_retries_replans_and_escalate_repeated_failures(
     assert retry_third.status_code == 409
     assert retry_promote.status_code == 200
     assert fail_response.status_code == 200
-    assert fail_response.json()["status"] == "review"
+    assert fail_response.json()["status"] == "blocked"
 
 
 def test_observability_metrics_report_runtime_and_memory_health(client, fake_memory):
