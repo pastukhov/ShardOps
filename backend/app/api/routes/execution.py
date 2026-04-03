@@ -7,6 +7,7 @@ from app.api.deps import get_db_session, get_request_language
 from app.schemas.artifact import ArtifactCreate, ArtifactResponse
 from app.schemas.execution import (
     AuditEventListResponse,
+    DispatchResponse,
     MemoryReadRequest,
     MemoryReadResponse,
     MemoryStatusRefreshResponse,
@@ -19,6 +20,7 @@ from app.schemas.execution import (
     TaskFailRequest,
     TaskFinalizeResponse,
     TaskRunListResponse,
+    TaskRunResponse,
 )
 from app.schemas.log import LogCreate, LogResponse
 from app.schemas.task import TaskResponse
@@ -26,6 +28,24 @@ from app.services.execution_service import ExecutionService
 
 
 router = APIRouter(tags=["execution"])
+
+
+@router.get("/runs/{run_id}", response_model=TaskRunResponse)
+def get_run(run_id: uuid.UUID, db: Session = Depends(get_db_session)) -> TaskRunResponse:
+    return ExecutionService(db).get_run(run_id)
+
+
+@router.get("/runs/{run_id}/events", response_model=AuditEventListResponse)
+def get_run_events(
+    run_id: uuid.UUID,
+    db: Session = Depends(get_db_session),
+) -> AuditEventListResponse:
+    return ExecutionService(db).list_run_events(run_id)
+
+
+@router.post("/runs/{run_id}/execute", response_model=TaskRunResponse)
+def execute_run(run_id: uuid.UUID, db: Session = Depends(get_db_session)) -> TaskRunResponse:
+    return ExecutionService(db).execute_run(run_id)
 
 
 @router.post("/executor/next-task", response_model=NextTaskResponse)

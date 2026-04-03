@@ -4,17 +4,21 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from statistics import median
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.models.agent import Agent
+from app.models.artifact import Artifact
 from app.models.enums import (
     ActorType,
+    AgentStatus,
     GoalAchieved,
     MemoryCandidateStatus,
     MemoryDirection,
     MemoryUsefulness,
     PlanQuality,
+    TaskRunStatus,
     TaskStatus,
 )
 from app.models.memory_record import MemoryRecord
@@ -25,6 +29,7 @@ from app.schemas.observability import (
     ObservabilityMetricsResponse,
     ReviewMetricsResponse,
     RuntimeMetricsResponse,
+    V02MetricsResponse,
 )
 
 
@@ -42,6 +47,28 @@ class ObservabilityService:
             runtime=self._runtime_metrics(tasks, runs, events),
             memory=self._memory_metrics(tasks, memory_records),
             review=self._review_metrics(tasks),
+        )
+
+    def get_metrics(self) -> V02MetricsResponse:
+        return V02MetricsResponse(
+            tasks_total=self.db.scalar(select(func.count()).select_from(Task)) or 0,
+            tasks_by_status=self._count_by_enum(Task, Task.status),
+            runs_total=self.db.scalar(select(func.count()).select_from(TaskRun)) or 0,
+            runs_succeeded=self.db.scalar(
+                select(func.count()).select_from(TaskRun).where(TaskRun.status == TaskRunStatus.SUCCEEDED)
+            )
+            or 0,
+            runs_failed=self.db.scalar(
+                select(func.count()).select_from(TaskRun).where(TaskRun.status == TaskRunStatus.FAILED)
+            )
+            or 0,
+            artifacts_total=self.db.scalar(select(func.count()).select_from(Artifact)) or 0,
+            artifacts_by_type=self._count_by_enum(Artifact, Artifact.artifact_type),
+            agents_total=self.db.scalar(select(func.count()).select_from(Agent)) or 0,
+            agents_online=self.db.scalar(
+                select(func.count()).select_from(Agent).where(Agent.status == AgentStatus.ONLINE)
+            )
+            or 0,
         )
 
     def _runtime_metrics(
@@ -195,3 +222,7 @@ class ObservabilityService:
             if unnecessary_subtask_values
             else 0.0,
         )
+
+    def _count_by_enum(self, model: object, field: object) -> dict[str, int]:
+        rows = self.db.execute(select(field, func.count()).select_from(model).group_by(field)).all()
+        return {str(status): count for status, count in rows if status is not None}

@@ -66,7 +66,13 @@ class GoalService:
         if goal.status in {GoalStatus.DONE, GoalStatus.CANCELLED}:
             raise ConflictError("Goal is already terminal")
         goal.status = GoalStatus.CANCELLED
-        items, _ = self.tasks.list(goal_id=goal.id, status=None, parent_task_id=None, limit=1000, offset=0)
+        items, _ = self.tasks.list(
+            goal_id=goal.id,
+            status=None,
+            parent_task_id=None,
+            limit=1000,
+            offset=0,
+        )
         for task in items:
             if task.status not in {TaskStatus.DONE, TaskStatus.CANCELLED}:
                 task.status = TaskStatus.CANCELLED

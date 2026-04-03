@@ -91,6 +91,17 @@ class TaskRunListResponse(BaseModel):
     items: list[TaskRunResponse]
 
 
+class DispatchItemResponse(BaseModel):
+    task_id: uuid.UUID
+    run_id: uuid.UUID
+    agent_id: uuid.UUID
+
+
+class DispatchResponse(BaseModel):
+    dispatched: list[DispatchItemResponse]
+    count: int
+
+
 class AuditEventResponse(ORMModel):
     id: uuid.UUID
     task_id: uuid.UUID

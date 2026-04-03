@@ -17,6 +17,8 @@ const translations = {
     },
     nav: {
       goals: "Goals",
+      tasks: "Tasks",
+      agents: "Agents",
       approvals: "Approvals",
     },
     languages: {
@@ -34,7 +36,9 @@ const translations = {
       review: "review",
       done: "done",
       failed: "failed",
+      succeeded: "succeeded",
       canceled: "canceled",
+      cancelled: "cancelled",
       planned: "planned",
       todo: "to do",
       in_progress: "in progress",
@@ -42,6 +46,9 @@ const translations = {
       pending: "pending",
       approved: "approved",
       rejected: "rejected",
+      online: "online",
+      offline: "offline",
+      busy: "busy",
     },
     taskType: {
       research: "Research",
@@ -328,6 +335,8 @@ const translations = {
     },
     nav: {
       goals: "Цели",
+      tasks: "Задачи",
+      agents: "Агенты",
       approvals: "Согласования",
     },
     languages: {
@@ -345,7 +354,9 @@ const translations = {
       review: "на проверке",
       done: "завершена",
       failed: "ошибка",
+      succeeded: "успешно",
       canceled: "отменена",
+      cancelled: "отменена",
       planned: "запланирована",
       todo: "к выполнению",
       in_progress: "в работе",
@@ -353,6 +364,9 @@ const translations = {
       pending: "ожидает",
       approved: "согласовано",
       rejected: "отклонено",
+      online: "онлайн",
+      offline: "оффлайн",
+      busy: "занят",
     },
     taskType: {
       research: "Исследование",

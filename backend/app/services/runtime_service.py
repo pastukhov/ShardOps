@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError
 from app.models.enums import (
     ActorType,
+    AgentStatus,
     MemoryCandidateStatus,
     MemoryDirection,
     StepRunStatus,
@@ -134,6 +135,49 @@ class RuntimeService:
             )
         return task
 
+    def has_unresolved_dependencies(self, task_id: uuid.UUID) -> bool:
+        dependencies = list(
+            self.db.scalars(
+                select(TaskDependency).where(TaskDependency.task_id == task_id)
+            ).all()
+        )
+        if not dependencies:
+            return False
+        dep_ids = [dependency.depends_on_task_id for dependency in dependencies]
+        done_count = self.db.scalar(
+            select(func.count())
+            .select_from(Task)
+            .where(Task.id.in_(dep_ids))
+            .where(Task.status == TaskStatus.DONE)
+        )
+        return (done_count or 0) != len(dep_ids)
+
+    def has_active_run(self, task_id: uuid.UUID) -> bool:
+        return self.get_active_run(task_id) is not None
+
+    def unblock_dependents(self, completed_task_id: uuid.UUID) -> list[Task]:
+        dependents = list(
+            self.db.scalars(
+                select(Task)
+                .join(TaskDependency, TaskDependency.task_id == Task.id)
+                .where(TaskDependency.depends_on_task_id == completed_task_id)
+            ).unique().all()
+        )
+        released: list[Task] = []
+        for dependent in dependents:
+            previous_status = dependent.status
+            self.ensure_ready_if_unblocked(dependent)
+            if previous_status != dependent.status and dependent.status == TaskStatus.READY:
+                self.log_event(
+                    task_id=dependent.id,
+                    event_type="task_unblocked",
+                    actor_type=ActorType.SYSTEM,
+                    summary="Task dependencies resolved",
+                    payload_json={"dependency_task_id": str(completed_task_id)},
+                )
+                released.append(dependent)
+        return released
+
     def get_active_run(self, task_id: uuid.UUID) -> TaskRun | None:
         stmt = (
             select(TaskRun)
@@ -252,6 +296,9 @@ class RuntimeService:
         task_run.exit_summary = final_outcome
         if status == TaskRunStatus.FAILED:
             task_run.error_summary = final_outcome
+        if task_run.agent is not None:
+            task_run.agent.status = AgentStatus.ONLINE
+            task_run.agent.last_seen_at = datetime.now(timezone.utc)
         self.log_event(
             task_id=task_run.task_id,
             task_run_id=task_run.id,
@@ -555,6 +602,14 @@ class RuntimeService:
             summary="Task stopped by operator",
         )
         return task
+
+    def list_run_events(self, task_run_id: uuid.UUID) -> list[AuditEvent]:
+        stmt = (
+            select(AuditEvent)
+            .where(AuditEvent.task_run_id == task_run_id)
+            .order_by(AuditEvent.created_at.asc())
+        )
+        return list(self.db.scalars(stmt).all())
 
     def refresh_run_trace(self, task_run_id: uuid.UUID) -> None:
         task_run = self.db.get(TaskRun, task_run_id)

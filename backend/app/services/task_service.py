@@ -33,6 +33,8 @@ class TaskService:
         self,
         *,
         goal_id: uuid.UUID | None,
+        project_id: uuid.UUID | None = None,
+        agent_id: uuid.UUID | None = None,
         status: str | None,
         parent_task_id: uuid.UUID | None,
         limit: int,
@@ -40,6 +42,8 @@ class TaskService:
     ) -> tuple[list[TaskResponse], int]:
         items, total = self.tasks.list(
             goal_id=goal_id,
+            project_id=project_id,
+            agent_id=agent_id,
             status=status,
             parent_task_id=parent_task_id,
             limit=limit,
@@ -218,6 +222,59 @@ class TaskService:
             actor_type=ActorType.HUMAN,
             actor_id="api",
             reason="task cancelled",
+        )
+        self.db.commit()
+        self.db.refresh(task)
+        return TaskResponse.model_validate(task)
+
+    def approve_task(self, task_id: uuid.UUID, note: str | None = None) -> TaskResponse:
+        task = self._get_task_model(task_id)
+        if task.status != TaskStatus.BLOCKED:
+            raise ConflictError("Task is not awaiting approval")
+        task.blocked_reason = None
+        task.needs_approval = False
+        self.runtime.transition_task(
+            task,
+            to_status=TaskStatus.DONE,
+            actor_type=ActorType.HUMAN,
+            actor_id="api",
+            reason=note or "task approved",
+            summary=task.execution_summary or task.result_summary or "Task approved",
+        )
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="task_approved",
+            actor_type=ActorType.HUMAN,
+            actor_id="api",
+            reason=note,
+            summary="Task approved by operator",
+        )
+        self.runtime.unblock_dependents(task.id)
+        self.db.commit()
+        self.db.refresh(task)
+        return TaskResponse.model_validate(task)
+
+    def reject_task(self, task_id: uuid.UUID, reason: str) -> TaskResponse:
+        task = self._get_task_model(task_id)
+        if task.status != TaskStatus.BLOCKED:
+            raise ConflictError("Task is not in review state")
+        task.blocked_reason = None
+        task.result_summary = reason
+        self.runtime.transition_task(
+            task,
+            to_status=TaskStatus.READY,
+            actor_type=ActorType.HUMAN,
+            actor_id="api",
+            reason=reason,
+            summary="Task rejected and returned to ready queue",
+        )
+        self.runtime.log_event(
+            task_id=task.id,
+            event_type="task_rejected",
+            actor_type=ActorType.HUMAN,
+            actor_id="api",
+            reason=reason,
+            summary="Task rejected by operator",
         )
         self.db.commit()
         self.db.refresh(task)

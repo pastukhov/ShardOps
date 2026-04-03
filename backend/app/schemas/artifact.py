@@ -34,3 +34,7 @@ class ArtifactContext(BaseModel):
     id: uuid.UUID
     type: ArtifactType
     summary: str
+
+
+class ArtifactListResponse(BaseModel):
+    items: list[ArtifactResponse]

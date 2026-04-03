@@ -42,3 +42,15 @@ class ObservabilityMetricsResponse(BaseModel):
     runtime: RuntimeMetricsResponse
     memory: MemoryMetricsResponse
     review: ReviewMetricsResponse
+
+
+class V02MetricsResponse(BaseModel):
+    tasks_total: int
+    tasks_by_status: dict[str, int]
+    runs_total: int
+    runs_succeeded: int
+    runs_failed: int
+    artifacts_total: int
+    artifacts_by_type: dict[str, int]
+    agents_total: int
+    agents_online: int

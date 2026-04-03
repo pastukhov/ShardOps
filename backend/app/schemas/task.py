@@ -42,6 +42,14 @@ class TaskUpdate(BaseModel):
     status: TaskStatus | None = None
 
 
+class TaskDecision(BaseModel):
+    note: str | None = None
+
+
+class TaskRejectRequest(BaseModel):
+    reason: str
+
+
 class TaskReviewUpdate(BaseModel):
     goal_achieved: GoalAchieved
     plan_quality: PlanQuality

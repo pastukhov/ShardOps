@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError
@@ -10,6 +11,8 @@ from app.models.agent import Agent
 from app.models.artifact import Artifact
 from app.models.enums import (
     ActorType,
+    AgentStatus,
+    ArtifactType,
     LogSource,
     MemoryDirection,
     StepRunStatus,
@@ -17,6 +20,7 @@ from app.models.enums import (
     TaskStatus,
 )
 from app.models.execution_log import ExecutionLog
+from app.models.runtime import AuditEvent, StepRun, TaskRun
 from app.models.task import Task, TaskDependency
 from app.repositories.task_repository import TaskRepository
 from app.schemas.artifact import ArtifactCreate
@@ -38,6 +42,7 @@ from app.schemas.execution import (
     TaskRunSummary,
 )
 from app.schemas.log import LogCreate
+from app.services.artifact_service import ArtifactService
 from app.services.runtime_service import RuntimeService
 from app.services.memory_service import MemoryReadCheckpoint, MemoryService
 
@@ -157,6 +162,19 @@ class ExecutionService:
         runs = self.runtime.list_runs(task_id)
         return TaskRunListResponse(items=[TaskRunResponse.model_validate(item) for item in runs])
 
+    def get_run(self, run_id: uuid.UUID) -> TaskRunResponse:
+        run = self.db.get(TaskRun, run_id)
+        if run is None:
+            raise NotFoundError(f"Run {run_id} not found")
+        return TaskRunResponse.model_validate(run)
+
+    def list_run_events(self, run_id: uuid.UUID) -> AuditEventListResponse:
+        run = self.db.get(TaskRun, run_id)
+        if run is None:
+            raise NotFoundError(f"Run {run_id} not found")
+        events = self.runtime.list_run_events(run_id)
+        return AuditEventListResponse(items=[AuditEventResponse.model_validate(item) for item in events])
+
     def list_audit_events(self, task_id: uuid.UUID) -> AuditEventListResponse:
         events = self.runtime.list_audit_events(task_id)
         return AuditEventListResponse(
@@ -224,6 +242,121 @@ class ExecutionService:
         self.db.commit()
         self.db.refresh(artifact)
         return artifact
+
+    def execute_run(self, run_id: uuid.UUID) -> TaskRunResponse:
+        run = self.db.get(TaskRun, run_id)
+        if run is None:
+            raise NotFoundError(f"Run {run_id} not found")
+        if run.status != TaskRunStatus.PENDING:
+            raise ConflictError(f"Run {run_id} is not pending")
+        task = self.tasks.get(run.task_id)
+        if task is None:
+            raise NotFoundError(f"Task {run.task_id} not found")
+
+        run.status = TaskRunStatus.RUNNING
+        self.runtime.log_event(
+            task_id=task.id,
+            task_run_id=run.id,
+            event_type="run_started",
+            actor_type=ActorType.SYSTEM,
+            summary=f"Run {run.run_number} started",
+        )
+        step = StepRun(
+            task_id=task.id,
+            task_run_id=run.id,
+            step_order=1,
+            step_type="execute",
+            input_summary=task.description[:240],
+            tool_names=["v0.2.executor"],
+            status=StepRunStatus.RUNNING,
+            artifact_ids=[],
+            started_at=datetime.now(timezone.utc),
+            retry_count=task.retry_count,
+            requires_human=False,
+            result_payload={},
+        )
+        self.db.add(step)
+        self.db.flush()
+
+        try:
+            result = self._do_execute(task, run)
+            artifact_ids = result["artifact_ids"]
+            self.runtime.finalize_step_and_run(
+                task,
+                task_run=run,
+                step_run=step,
+                actor_type=ActorType.SYSTEM,
+                actor_id=str(run.agent_id) if run.agent_id else None,
+                reason="run executed",
+                step_status=StepRunStatus.SUCCEEDED,
+                run_status=TaskRunStatus.SUCCEEDED,
+                summary=result["summary"],
+                result_payload={
+                    "status": "success",
+                    "summary": result["summary"],
+                    "artifact_ids": artifact_ids,
+                    "artifacts": artifact_ids,
+                    "logs": [],
+                },
+            )
+            task.result_summary = result["summary"]
+            task.execution_summary = result["summary"]
+            if task.needs_approval:
+                task.blocked_reason = "Awaiting human review"
+                self.runtime.transition_task(
+                    task,
+                    to_status=TaskStatus.BLOCKED,
+                    actor_type=ActorType.SYSTEM,
+                    reason="Awaiting human review",
+                    summary=result["summary"],
+                )
+            else:
+                self.runtime.transition_task(
+                    task,
+                    to_status=TaskStatus.DONE,
+                    actor_type=ActorType.SYSTEM,
+                    reason="run executed",
+                    summary=result["summary"],
+                )
+                self.runtime.unblock_dependents(task.id)
+            if run.agent is not None:
+                run.agent.status = AgentStatus.ONLINE
+                run.agent.last_seen_at = datetime.now(timezone.utc)
+        except Exception as exc:
+            self.runtime.finalize_step_and_run(
+                task,
+                task_run=run,
+                step_run=step,
+                actor_type=ActorType.SYSTEM,
+                actor_id=str(run.agent_id) if run.agent_id else None,
+                reason="run failed",
+                step_status=StepRunStatus.FAILED,
+                run_status=TaskRunStatus.FAILED,
+                summary=str(exc),
+                result_payload={
+                    "status": "failed",
+                    "summary": str(exc),
+                    "error_message": str(exc),
+                    "error_code": "execution_failed",
+                    "logs": [],
+                    "artifacts": [],
+                },
+            )
+            task.result_summary = str(exc)
+            self.runtime.transition_task(
+                task,
+                to_status=TaskStatus.FAILED,
+                actor_type=ActorType.SYSTEM,
+                reason="run failed",
+                summary=str(exc),
+            )
+            if run.agent is not None:
+                run.agent.status = AgentStatus.ONLINE
+                run.agent.last_seen_at = datetime.now(timezone.utc)
+
+        self.db.commit()
+        self.db.refresh(run)
+        return TaskRunResponse.model_validate(run)
 
     def complete_task(self, task_id: uuid.UUID, payload: TaskCompleteRequest) -> TaskFinalizeResponse:
         task = self.tasks.get(task_id)
@@ -529,6 +662,18 @@ class ExecutionService:
         except ValueError:
             return None
         return candidate if self.db.get(Agent, candidate) is not None else None
+
+    def _do_execute(self, task: Task, run: TaskRun) -> dict[str, object]:
+        artifact = ArtifactService(self.db).store_artifact(
+            run_id=run.id,
+            task_id=task.id,
+            artifact_type=ArtifactType.REPORT_MARKDOWN,
+            name="execution-report.md",
+            content=f"# {task.title}\n\nExecuted successfully.\n",
+            mime_type="text/markdown",
+            summary=f"Execution report for {task.title}",
+        )
+        return {"summary": "Task executed successfully", "artifact_ids": [str(artifact.id)]}
 
     def _task_actor_id(self, task: Task) -> str | None:
         return str(task.assigned_agent_id) if task.assigned_agent_id else None
