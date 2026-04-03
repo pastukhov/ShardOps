@@ -16,31 +16,21 @@ from app.models.enums import (
     TaskRunStatus,
     TaskStatus,
 )
+from app.models.agent import Agent
 from app.models.memory_record import MemoryRecord
 from app.models.runtime import AuditEvent, StepRun, TaskRun
 from app.models.task import Task, TaskDependency
 
 
 ALLOWED_TASK_TRANSITIONS: dict[TaskStatus, set[TaskStatus]] = {
-    TaskStatus.DRAFT: {TaskStatus.READY, TaskStatus.REVIEW, TaskStatus.CANCELED},
-    TaskStatus.READY: {
-        TaskStatus.RUNNING,
-        TaskStatus.BLOCKED,
-        TaskStatus.REVIEW,
-        TaskStatus.CANCELED,
-    },
-    TaskStatus.RUNNING: {
-        TaskStatus.BLOCKED,
-        TaskStatus.REVIEW,
-        TaskStatus.DONE,
-        TaskStatus.FAILED,
-        TaskStatus.CANCELED,
-    },
-    TaskStatus.BLOCKED: {TaskStatus.READY, TaskStatus.REVIEW, TaskStatus.CANCELED},
-    TaskStatus.REVIEW: {TaskStatus.READY, TaskStatus.BLOCKED, TaskStatus.CANCELED},
-    TaskStatus.FAILED: {TaskStatus.READY, TaskStatus.REVIEW, TaskStatus.CANCELED},
+    TaskStatus.NEW: {TaskStatus.PLANNED, TaskStatus.READY, TaskStatus.CANCELLED},
+    TaskStatus.PLANNED: {TaskStatus.READY, TaskStatus.CANCELLED},
+    TaskStatus.READY: {TaskStatus.RUNNING, TaskStatus.BLOCKED, TaskStatus.CANCELLED},
+    TaskStatus.RUNNING: {TaskStatus.BLOCKED, TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.CANCELLED},
+    TaskStatus.BLOCKED: {TaskStatus.READY, TaskStatus.DONE, TaskStatus.CANCELLED},
+    TaskStatus.FAILED: {TaskStatus.READY, TaskStatus.CANCELLED},
     TaskStatus.DONE: set(),
-    TaskStatus.CANCELED: set(),
+    TaskStatus.CANCELLED: set(),
 }
 
 
@@ -113,17 +103,34 @@ class RuntimeService:
         return task
 
     def ensure_ready_if_unblocked(self, task: Task) -> Task:
-        if task.status != TaskStatus.DRAFT:
+        if task.status not in {TaskStatus.NEW, TaskStatus.PLANNED}:
             return task
-        dependency_count = self.db.scalar(
-            select(func.count()).select_from(TaskDependency).where(TaskDependency.task_id == task.id)
+        dependencies = list(
+            self.db.scalars(
+                select(TaskDependency).where(TaskDependency.task_id == task.id)
+            ).all()
         )
-        if dependency_count == 0:
+        if not dependencies:
             self.transition_task(
                 task,
                 to_status=TaskStatus.READY,
                 actor_type=ActorType.SYSTEM,
                 reason="Task has no unmet dependencies",
+            )
+            return task
+        dep_ids = [dependency.depends_on_task_id for dependency in dependencies]
+        done_count = self.db.scalar(
+            select(func.count())
+            .select_from(Task)
+            .where(Task.id.in_(dep_ids))
+            .where(Task.status == TaskStatus.DONE)
+        )
+        if done_count == len(dep_ids):
+            self.transition_task(
+                task,
+                to_status=TaskStatus.READY,
+                actor_type=ActorType.SYSTEM,
+                reason="Task dependencies already satisfied",
             )
         return task
 
@@ -167,8 +174,10 @@ class RuntimeService:
             task_id=task.id,
             run_number=(last_number or 0) + 1,
             status=TaskRunStatus.RUNNING,
+            agent_id=self._coerce_agent_uuid(actor_id),
             started_by=actor_id,
             started_at=datetime.now(timezone.utc),
+            input_payload={},
         )
         self.db.add(task_run)
         self.db.flush()
@@ -240,6 +249,9 @@ class RuntimeService:
         task_run.finished_at = datetime.now(timezone.utc)
         task_run.finished_by = actor_id
         task_run.finish_reason = reason
+        task_run.exit_summary = final_outcome
+        if status == TaskRunStatus.FAILED:
+            task_run.error_summary = final_outcome
         self.log_event(
             task_id=task_run.task_id,
             task_run_id=task_run.id,
@@ -275,6 +287,7 @@ class RuntimeService:
         step_run.requires_human = bool(result_payload.get("requires_human"))
         step_run.suggested_next_action = result_payload.get("suggested_next_action")
         step_run.result_payload = result_payload
+        task_run.input_payload = result_payload.get("input_payload", task_run.input_payload)
         self.log_event(
             task_id=task.id,
             task_run_id=task_run.id,
@@ -394,7 +407,7 @@ class RuntimeService:
         task.blocked_reason = reason
         self.transition_task(
             task,
-            to_status=TaskStatus.REVIEW,
+            to_status=TaskStatus.BLOCKED,
             actor_type=ActorType.HUMAN,
             actor_id=actor_id,
             reason=reason,
@@ -402,7 +415,7 @@ class RuntimeService:
         )
         task_run = self.get_active_run(task.id)
         if task_run is not None:
-            task_run.status = TaskRunStatus.REVIEW
+            task_run.status = TaskRunStatus.FAILED
             task_run.finish_reason = reason
         self.log_event(
             task_id=task.id,
@@ -418,8 +431,8 @@ class RuntimeService:
     def resume_task(self, task_id: uuid.UUID, *, actor_id: str | None, reason: str | None) -> Task:
         task = self.get_task(task_id)
         self.enforce_timeout_policy(task)
-        if task.status not in {TaskStatus.BLOCKED, TaskStatus.REVIEW, TaskStatus.FAILED}:
-            raise ConflictError("Only blocked, review, or failed tasks can be resumed")
+        if task.status not in {TaskStatus.BLOCKED, TaskStatus.FAILED}:
+            raise ConflictError("Only blocked or failed tasks can be resumed")
         task.blocked_reason = None
         self.transition_task(
             task,
@@ -442,7 +455,7 @@ class RuntimeService:
     def replan_task(self, task_id: uuid.UUID, *, actor_id: str | None, reason: str) -> Task:
         task = self.get_task(task_id)
         self.enforce_timeout_policy(task)
-        if task.status not in {TaskStatus.READY, TaskStatus.RUNNING, TaskStatus.BLOCKED, TaskStatus.REVIEW}:
+        if task.status not in {TaskStatus.READY, TaskStatus.RUNNING, TaskStatus.BLOCKED}:
             raise ConflictError("Only active tasks can be replanned")
         task_run = self.get_active_run(task.id)
         if task_run is not None and task_run.replan_count >= self.settings.execution_max_replans_per_task:
@@ -450,11 +463,11 @@ class RuntimeService:
         if task.status == TaskStatus.RUNNING:
             self.transition_task(
                 task,
-                to_status=TaskStatus.REVIEW,
+                to_status=TaskStatus.BLOCKED,
                 actor_type=ActorType.HUMAN,
                 actor_id=actor_id,
                 reason=reason,
-                summary="Task moved to review for replanning",
+                summary="Task moved to blocked for replanning",
             )
         if task_run is not None:
             task_run.replan_count += 1
@@ -484,13 +497,13 @@ class RuntimeService:
         if not run_timed_out and not step_timed_out:
             return
         if task.status == TaskStatus.RUNNING:
-            task.status = TaskStatus.REVIEW
+            task.status = TaskStatus.BLOCKED
         task.blocked_reason = "execution_timeout"
         task.lease_until = None
-        task_run.status = TaskRunStatus.REVIEW
+        task_run.status = TaskRunStatus.FAILED
         task_run.finish_reason = "execution_timeout"
         if step_run is not None:
-            step_run.status = StepRunStatus.REVIEW
+            step_run.status = StepRunStatus.FAILED
             step_run.requires_human = True
             step_run.suggested_next_action = "request_human_review"
             step_run.error_code = "execution_timeout"
@@ -509,13 +522,13 @@ class RuntimeService:
             },
         )
         self.db.commit()
-        raise ConflictError("Execution timeout reached; human review required")
+        raise ConflictError("Execution timeout reached; human intervention required")
 
     def stop_task(self, task_id: uuid.UUID, *, actor_id: str | None, reason: str) -> Task:
         task = self.get_task(task_id)
         self.transition_task(
             task,
-            to_status=TaskStatus.CANCELED,
+            to_status=TaskStatus.CANCELLED,
             actor_type=ActorType.HUMAN,
             actor_id=actor_id,
             reason=reason,
@@ -526,7 +539,7 @@ class RuntimeService:
         if task_run is not None:
             self.finish_run(
                 task_run,
-                status=TaskRunStatus.CANCELED,
+                status=TaskRunStatus.CANCELLED,
                 final_outcome=reason,
                 actor_type=ActorType.HUMAN,
                 actor_id=actor_id,
@@ -574,3 +587,12 @@ class RuntimeService:
             "artifact_ids": sorted(artifact_ids),
             "final_outcome": task_run.final_outcome,
         }
+
+    def _coerce_agent_uuid(self, value: str | None) -> uuid.UUID | None:
+        if not value:
+            return None
+        try:
+            candidate = uuid.UUID(value)
+        except ValueError:
+            return None
+        return candidate if self.db.get(Agent, candidate) is not None else None

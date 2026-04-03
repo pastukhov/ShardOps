@@ -53,11 +53,15 @@ class TaskRunSummary(ORMModel):
     id: uuid.UUID
     run_number: int
     status: TaskRunStatus
+    agent_id: uuid.UUID | None = None
     final_outcome: str | None = None
     replan_count: int
     started_at: datetime
     finished_at: datetime | None = None
     trace_summary: dict
+    input_payload: dict = Field(default_factory=dict)
+    exit_summary: str | None = None
+    error_summary: str | None = None
 
 
 class StepRunSummary(ORMModel):

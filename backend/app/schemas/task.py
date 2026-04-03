@@ -21,6 +21,7 @@ class TaskCreate(BaseModel):
     priority: int = 0
     task_type: TaskType = TaskType.OTHER
     risk_level: RiskLevel = RiskLevel.SAFE
+    acceptance_criteria: str | None = None
     depends_on: list[uuid.UUID] = Field(default_factory=list)
     metadata_json: dict = Field(default_factory=dict)
 
@@ -58,6 +59,7 @@ class TaskPlanSnapshotUpdate(BaseModel):
 
 class TaskResponse(TimestampedResponse):
     goal_id: uuid.UUID
+    project_id: uuid.UUID
     parent_task_id: uuid.UUID | None = None
     title: str
     description: str
@@ -65,11 +67,13 @@ class TaskResponse(TimestampedResponse):
     priority: int
     task_type: TaskType
     risk_level: RiskLevel
-    assignee_agent: str | None = None
+    assigned_agent_id: uuid.UUID | None = None
     retry_count: int
     max_retries: int
     blocked_reason: str | None = None
     result_summary: str | None = None
+    acceptance_criteria: str | None = None
+    execution_summary: str | None = None
     context_snapshot: dict | None = None
     original_plan: dict | None = None
     current_plan: dict | None = None

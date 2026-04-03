@@ -25,9 +25,10 @@ class ApprovalService:
             raise NotFoundError(f"Task {task_id} not found")
         task.needs_approval = True
         task.approval_status = ApprovalStatus.PENDING
+        task.blocked_reason = payload.reason
         self.runtime.transition_task(
             task,
-            to_status=TaskStatus.REVIEW,
+            to_status=TaskStatus.BLOCKED,
             actor_type=ActorType.SYSTEM,
             actor_id=None,
             reason="approval requested",
@@ -67,7 +68,8 @@ class ApprovalService:
         if task:
             task.needs_approval = False
             task.approval_status = ApprovalStatus.APPROVED
-            if task.status == TaskStatus.REVIEW:
+            if task.status == TaskStatus.BLOCKED:
+                task.blocked_reason = None
                 self.runtime.transition_task(
                     task,
                     to_status=TaskStatus.READY,
@@ -98,7 +100,7 @@ class ApprovalService:
         task = self.tasks.get(request.task_id)
         if task:
             task.approval_status = ApprovalStatus.REJECTED
-            if task.status == TaskStatus.REVIEW:
+            if task.status == TaskStatus.BLOCKED:
                 self.runtime.transition_task(
                     task,
                     to_status=TaskStatus.BLOCKED,

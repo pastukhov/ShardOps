@@ -10,6 +10,7 @@ from app.schemas.common import ORMModel, TimestampedResponse
 class GoalCreate(BaseModel):
     title: str
     description: str
+    project_id: uuid.UUID | None = None
     created_by: str | None = None
     metadata_json: dict = Field(default_factory=dict)
 
@@ -17,6 +18,7 @@ class GoalCreate(BaseModel):
 class GoalResponse(TimestampedResponse):
     title: str
     description: str
+    project_id: uuid.UUID
     status: GoalStatus
     last_activity_at: datetime | None = None
     created_by: str | None = None

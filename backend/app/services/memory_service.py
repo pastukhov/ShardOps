@@ -338,14 +338,14 @@ class MemoryService:
                     "deduplicated_from_memory_record_id": str(existing.id),
                 },
                 actor_type=ActorType.AGENT,
-                actor_id=task.assignee_agent,
+                actor_id=str(task.assigned_agent_id) if task.assigned_agent_id else None,
             )
 
         proposal = MemoryProposalPayload(
             task_id=str(task.id),
             run_id=str(task_run.id),
             step_id=str(step_run.id) if step_run else None,
-            agent_id=task.assignee_agent,
+            agent_id=str(task.assigned_agent_id) if task.assigned_agent_id else None,
             project_scope=self.settings.memory_project_scope,
             item_type=item_type,
             statement=cleaned_statement,
@@ -381,7 +381,7 @@ class MemoryService:
                 **receipt.payload_json,
             },
             actor_type=ActorType.AGENT,
-            actor_id=task.assignee_agent,
+            actor_id=str(task.assigned_agent_id) if task.assigned_agent_id else None,
         )
 
     def _build_provider(self) -> NoopMemoryProvider | McpMemoryProvider:

@@ -129,8 +129,11 @@ class ObservabilityService:
         rejected = sum(
             1 for record in proposed if record.candidate_status == MemoryCandidateStatus.REJECTED
         )
-        superseded = sum(
-            1 for record in proposed if record.candidate_status == MemoryCandidateStatus.SUPERSEDED
+        superseded_status = getattr(MemoryCandidateStatus, "SUPERSEDED", None)
+        superseded = (
+            sum(1 for record in proposed if record.candidate_status == superseded_status)
+            if superseded_status is not None
+            else 0
         )
         tasks_using_memory = len({str(record.task_id) for record in memory_records})
 

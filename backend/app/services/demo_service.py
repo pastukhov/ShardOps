@@ -34,7 +34,7 @@ class DemoService:
 
     def plan_goal(self, goal_id: uuid.UUID, *, language: str = "en") -> DemoPlanResponse:
         goal = self.goals.get_goal(goal_id)
-        if goal.status in {GoalStatus.CANCELED, GoalStatus.DONE, GoalStatus.FAILED}:
+        if goal.status in {GoalStatus.CANCELLED, GoalStatus.DONE, GoalStatus.FAILED}:
             raise ConflictError("Demo planner cannot run on a terminal goal")
 
         existing_tasks, _ = self.task_repo.list(
@@ -77,7 +77,7 @@ class DemoService:
         goal = self.goals.get_goal(goal_id)
         if goal.status == GoalStatus.PLANNING:
             raise ConflictError("Run the demo planner before the executor")
-        if goal.status in {GoalStatus.CANCELED, GoalStatus.DONE, GoalStatus.FAILED}:
+        if goal.status in {GoalStatus.CANCELLED, GoalStatus.DONE, GoalStatus.FAILED}:
             raise ConflictError("Demo executor cannot run on a terminal goal")
 
         task, _ = self.execution.lease_next_task(agent_id, goal_id=goal_id)
@@ -353,5 +353,5 @@ class DemoService:
         return sum(
             1
             for task in tasks
-            if task.status in {TaskStatus.READY, TaskStatus.DRAFT, TaskStatus.RUNNING}
+            if task.status in {TaskStatus.READY, TaskStatus.PLANNED, TaskStatus.RUNNING}
         )

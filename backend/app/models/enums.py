@@ -1,6 +1,10 @@
 from enum import StrEnum
 
 
+def enum_values(enum_class):
+    return [e.value for e in enum_class]
+
+
 class GoalStatus(StrEnum):
     NEW = "new"
     PLANNING = "planning"
@@ -8,18 +12,74 @@ class GoalStatus(StrEnum):
     PAUSED = "paused"
     DONE = "done"
     FAILED = "failed"
-    CANCELED = "canceled"
+    CANCELLED = "cancelled"
 
 
 class TaskStatus(StrEnum):
-    DRAFT = "draft"
+    NEW = "new"
+    PLANNED = "planned"
     READY = "ready"
     RUNNING = "running"
     BLOCKED = "blocked"
-    REVIEW = "review"
-    DONE = "done"
     FAILED = "failed"
-    CANCELED = "canceled"
+    DONE = "done"
+    CANCELLED = "cancelled"
+
+
+class TaskRunStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ArtifactType(StrEnum):
+    TEXT = "text"
+    FILE = "file"
+    LINK = "link"
+    JSON = "json"
+    REPORT = "report"
+    PATCH = "patch"
+    OTHER = "other"
+    REPORT_MARKDOWN = "report_markdown"
+    STRUCTURED_JSON = "structured_json"
+    LOG_BUNDLE = "log_bundle"
+    PATCH_DIFF = "patch_diff"
+    GENERATED_FILE = "generated_file"
+
+
+class AgentStatus(StrEnum):
+    ONLINE = "online"
+    OFFLINE = "offline"
+    BUSY = "busy"
+
+
+class AgentType(StrEnum):
+    PLANNER = "planner"
+    EXECUTOR = "executor"
+    REVIEWER = "reviewer"
+    GENERALIST = "generalist"
+
+
+class StepRunStatus(StrEnum):
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ActorType(StrEnum):
+    SYSTEM = "system"
+    AGENT = "agent"
+    HUMAN = "human"
+
+
+# v0.1 retained enums (keep existing DB values)
+class ApprovalStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
 
 
 class TaskType(StrEnum):
@@ -34,74 +94,6 @@ class RiskLevel(StrEnum):
     SAFE = "safe"
     GUARDED = "guarded"
     DANGEROUS = "dangerous"
-
-
-class ApprovalStatus(StrEnum):
-    PENDING = "pending"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-
-
-class ArtifactType(StrEnum):
-    TEXT = "text"
-    FILE = "file"
-    LINK = "link"
-    JSON = "json"
-    REPORT = "report"
-    PATCH = "patch"
-    OTHER = "other"
-
-
-class LogLevel(StrEnum):
-    DEBUG = "debug"
-    INFO = "info"
-    WARNING = "warning"
-    ERROR = "error"
-
-
-class LogSource(StrEnum):
-    SYSTEM = "system"
-    PLANNER = "planner"
-    EXECUTOR = "executor"
-    TOOL = "tool"
-    OPERATOR = "operator"
-
-
-class ActorType(StrEnum):
-    SYSTEM = "system"
-    AGENT = "agent"
-    HUMAN = "human"
-
-
-class TaskRunStatus(StrEnum):
-    RUNNING = "running"
-    BLOCKED = "blocked"
-    REVIEW = "review"
-    DONE = "done"
-    FAILED = "failed"
-    CANCELED = "canceled"
-
-
-class StepRunStatus(StrEnum):
-    RUNNING = "running"
-    SUCCESS = "success"
-    PARTIAL = "partial"
-    FAILED = "failed"
-    BLOCKED = "blocked"
-    REVIEW = "review"
-
-
-class MemoryDirection(StrEnum):
-    RETRIEVED = "retrieved"
-    PROPOSED = "proposed"
-
-
-class MemoryCandidateStatus(StrEnum):
-    PENDING_REVIEW = "pending_review"
-    SHORTLISTED = "shortlisted"
-    ACCEPTED = "accepted"
-    REJECTED = "rejected"
-    SUPERSEDED = "superseded"
 
 
 class GoalAchieved(StrEnum):
@@ -122,5 +114,28 @@ class MemoryUsefulness(StrEnum):
     NOT_NEEDED = "not_needed"
 
 
-def enum_values(enum_cls: type[StrEnum]) -> list[str]:
-    return [item.value for item in enum_cls]
+class MemoryCandidateStatus(StrEnum):
+    PENDING_REVIEW = "pending_review"
+    SHORTLISTED = "shortlisted"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
+class MemoryDirection(StrEnum):
+    RETRIEVED = "retrieved"
+    PROPOSED = "proposed"
+
+
+class LogLevel(StrEnum):
+    DEBUG = "debug"
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+class LogSource(StrEnum):
+    SYSTEM = "system"
+    PLANNER = "planner"
+    EXECUTOR = "executor"
+    TOOL = "tool"
+    OPERATOR = "operator"

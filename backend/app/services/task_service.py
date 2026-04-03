@@ -3,12 +3,19 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
-from app.models.enums import ActorType, MemoryCandidateStatus, MemoryDirection, TaskStatus
+from app.models.enums import (
+    ActorType,
+    MemoryCandidateStatus,
+    MemoryDirection,
+    TaskStatus,
+)
+from app.models.goal import Goal
 from app.models.task import Task, TaskDependency
 from app.repositories.task_repository import TaskRepository
 from app.schemas.task import (
     SubtaskCreate,
     TaskPlanSnapshotUpdate,
+    TaskResponse,
     TaskReviewUpdate,
     TaskUpdate,
     TopLevelTaskCreate,
@@ -30,7 +37,7 @@ class TaskService:
         parent_task_id: uuid.UUID | None,
         limit: int,
         offset: int,
-    ) -> tuple[list[Task], int]:
+    ) -> tuple[list[TaskResponse], int]:
         items, total = self.tasks.list(
             goal_id=goal_id,
             status=status,
@@ -41,9 +48,9 @@ class TaskService:
         for task in items:
             self._apply_runtime_guardrails(task)
             self._decorate_operational_metadata(task)
-        return items, total
+        return [TaskResponse.model_validate(task) for task in items], total
 
-    def get_task(self, task_id: uuid.UUID) -> Task:
+    def _get_task_model(self, task_id: uuid.UUID) -> Task:
         task = self.tasks.get(task_id)
         if task is None:
             raise NotFoundError(f"Task {task_id} not found")
@@ -51,22 +58,34 @@ class TaskService:
         self._decorate_operational_metadata(task)
         return task
 
-    def create_task(self, payload: TopLevelTaskCreate) -> Task:
-        status = TaskStatus.READY if not payload.depends_on else TaskStatus.DRAFT
+    def get_task(self, task_id: uuid.UUID) -> TaskResponse:
+        task = self._get_task_model(task_id)
+        return TaskResponse.model_validate(task)
+
+    def create_task(self, payload: TopLevelTaskCreate) -> TaskResponse:
+        status = TaskStatus.READY if not payload.depends_on else TaskStatus.PLANNED
+        goal = self.db.get(Goal, payload.goal_id)
+        if goal is None:
+            raise NotFoundError(f"Goal {payload.goal_id} not found")
         task = Task(
             goal_id=payload.goal_id,
+            project_id=goal.project_id,
             parent_task_id=payload.parent_task_id,
             title=payload.title,
             description=payload.description,
             priority=payload.priority,
             task_type=payload.task_type,
             risk_level=payload.risk_level,
+            acceptance_criteria=payload.acceptance_criteria,
             metadata_json=payload.metadata_json,
             status=status,
         )
         self.tasks.create(task)
         for dep_id in payload.depends_on:
-            self.tasks.add_dependency(TaskDependency(task_id=task.id, depends_on_task_id=dep_id))
+            self.tasks.add_dependency(
+                TaskDependency(task_id=task.id, depends_on_task_id=dep_id)
+            )
+        self.runtime.ensure_ready_if_unblocked(task)
         self.runtime.log_event(
             task_id=task.id,
             event_type="task_created",
@@ -76,20 +95,23 @@ class TaskService:
         )
         self.db.commit()
         self.db.refresh(task)
-        return task
+        return TaskResponse.model_validate(task)
 
     def _apply_runtime_guardrails(self, task: Task) -> None:
         try:
             self.runtime.enforce_timeout_policy(task)
         except ConflictError as error:
-            if error.message != "Execution timeout reached; human review required":
+            if error.message != "Execution timeout reached; human intervention required":
                 raise
 
     def _decorate_operational_metadata(self, task: Task) -> None:
         pending_memory_proposals = sum(
             1
-            for record in self.runtime.list_memory_records(task.id, direction=MemoryDirection.PROPOSED)
-            if record.candidate_status in {
+            for record in self.runtime.list_memory_records(
+                task.id, direction=MemoryDirection.PROPOSED
+            )
+            if record.candidate_status
+            in {
                 None,
                 MemoryCandidateStatus.PENDING_REVIEW,
                 MemoryCandidateStatus.SHORTLISTED,
@@ -100,8 +122,8 @@ class TaskService:
         metadata["has_pending_memory_proposals"] = pending_memory_proposals > 0
         task.metadata_json = metadata
 
-    def update_task(self, task_id: uuid.UUID, payload: TaskUpdate) -> Task:
-        task = self.get_task(task_id)
+    def update_task(self, task_id: uuid.UUID, payload: TaskUpdate) -> TaskResponse:
+        task = self._get_task_model(task_id)
         if payload.status:
             allowed = ALLOWED_TASK_TRANSITIONS.get(task.status, set())
             if payload.status not in allowed:
@@ -132,33 +154,38 @@ class TaskService:
         )
         self.db.commit()
         self.db.refresh(task)
-        return task
+        return TaskResponse.model_validate(task)
 
-    def retry_task(self, task_id: uuid.UUID) -> Task:
-        task = self.get_task(task_id)
-        if task.status not in {TaskStatus.FAILED, TaskStatus.BLOCKED, TaskStatus.REVIEW}:
-            raise ConflictError("Only failed, blocked, or review tasks can be retried")
-        retry_limit = min(task.max_retries, self.runtime.settings.execution_max_retry_count_per_step)
+    def retry_task(self, task_id: uuid.UUID) -> TaskResponse:
+        task = self._get_task_model(task_id)
+        if task.status not in {TaskStatus.FAILED, TaskStatus.BLOCKED}:
+            raise ConflictError("Only failed or blocked tasks can be retried")
+        retry_limit = min(
+            task.max_retries, self.runtime.settings.execution_max_retry_count_per_step
+        )
         if task.retry_count >= max(retry_limit - 1, 0):
             task.blocked_reason = "retry_limit_reached"
             self.runtime.transition_task(
                 task,
-                to_status=TaskStatus.REVIEW,
+                to_status=TaskStatus.BLOCKED,
                 actor_type=ActorType.HUMAN,
                 actor_id="api",
                 reason="retry limit reached",
-                summary="Task moved to review after retry limit",
+                summary="Task blocked after retry limit",
             )
             self.runtime.log_event(
                 task_id=task.id,
                 event_type="guardrail_triggered",
                 actor_type=ActorType.SYSTEM,
                 summary="Retry limit reached",
-                payload_json={"retry_count": task.retry_count, "retry_limit": retry_limit},
+                payload_json={
+                    "retry_count": task.retry_count,
+                    "retry_limit": retry_limit,
+                },
             )
             self.db.commit()
             self.db.refresh(task)
-            raise ConflictError("Retry limit reached; human review required")
+            raise ConflictError("Retry limit reached; human intervention required")
         self.runtime.transition_task(
             task,
             to_status=TaskStatus.READY,
@@ -179,26 +206,28 @@ class TaskService:
         )
         self.db.commit()
         self.db.refresh(task)
-        return task
+        return TaskResponse.model_validate(task)
 
-    def cancel_task(self, task_id: uuid.UUID) -> Task:
-        task = self.get_task(task_id)
-        if TaskStatus.CANCELED not in ALLOWED_TASK_TRANSITIONS.get(task.status, set()):
-            raise ConflictError(f"Task in status {task.status} cannot be canceled")
+    def cancel_task(self, task_id: uuid.UUID) -> TaskResponse:
+        task = self._get_task_model(task_id)
+        if TaskStatus.CANCELLED not in ALLOWED_TASK_TRANSITIONS.get(task.status, set()):
+            raise ConflictError(f"Task in status {task.status} cannot be cancelled")
         self.runtime.transition_task(
             task,
-            to_status=TaskStatus.CANCELED,
+            to_status=TaskStatus.CANCELLED,
             actor_type=ActorType.HUMAN,
             actor_id="api",
-            reason="task canceled",
+            reason="task cancelled",
         )
         self.db.commit()
         self.db.refresh(task)
-        return task
+        return TaskResponse.model_validate(task)
 
-    def review_task(self, task_id: uuid.UUID, payload: TaskReviewUpdate) -> Task:
-        task = self.get_task(task_id)
-        if task.status not in {TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.CANCELED}:
+    def review_task(
+        self, task_id: uuid.UUID, payload: TaskReviewUpdate
+    ) -> TaskResponse:
+        task = self._get_task_model(task_id)
+        if task.status not in {TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.CANCELLED}:
             raise ConflictError("Only finished tasks can be reviewed")
         task.goal_achieved = payload.goal_achieved
         task.plan_quality = payload.plan_quality
@@ -221,10 +250,12 @@ class TaskService:
         )
         self.db.commit()
         self.db.refresh(task)
-        return task
+        return TaskResponse.model_validate(task)
 
-    def update_plan_snapshot(self, task_id: uuid.UUID, payload: TaskPlanSnapshotUpdate) -> Task:
-        task = self.get_task(task_id)
+    def update_plan_snapshot(
+        self, task_id: uuid.UUID, payload: TaskPlanSnapshotUpdate
+    ) -> TaskResponse:
+        task = self._get_task_model(task_id)
         snapshot = dict(task.context_snapshot or {})
         history = list(snapshot.get("plan_history", []))
         history.append(
@@ -254,21 +285,25 @@ class TaskService:
         )
         self.db.commit()
         self.db.refresh(task)
-        return task
+        return TaskResponse.model_validate(task)
 
-    def create_subtasks(self, task_id: uuid.UUID, payloads: list[SubtaskCreate]) -> list[Task]:
-        parent = self.get_task(task_id)
-        created: list[Task] = []
+    def create_subtasks(
+        self, task_id: uuid.UUID, payloads: list[SubtaskCreate]
+    ) -> list[TaskResponse]:
+        parent = self._get_task_model(task_id)
+        created_tasks: list[Task] = []
         for payload in payloads:
-            status = TaskStatus.READY if not payload.depends_on else TaskStatus.DRAFT
+            status = TaskStatus.READY if not payload.depends_on else TaskStatus.PLANNED
             task = Task(
                 goal_id=parent.goal_id,
+                project_id=parent.project_id,
                 parent_task_id=task_id,
                 title=payload.title,
                 description=payload.description,
                 priority=payload.priority,
                 task_type=payload.task_type,
                 risk_level=payload.risk_level,
+                acceptance_criteria=payload.acceptance_criteria,
                 metadata_json=payload.metadata_json,
                 status=status,
             )
@@ -277,16 +312,20 @@ class TaskService:
                 self.tasks.add_dependency(
                     TaskDependency(task_id=task.id, depends_on_task_id=dep_id)
                 )
+            self.runtime.ensure_ready_if_unblocked(task)
             self.runtime.log_event(
                 task_id=task.id,
                 event_type="task_created",
                 actor_type=ActorType.HUMAN,
                 actor_id="api",
                 summary=f"Subtask created: {task.title}",
-                payload_json={"parent_task_id": str(task_id), "status": task.status.value},
+                payload_json={
+                    "parent_task_id": str(task_id),
+                    "status": task.status.value,
+                },
             )
-            created.append(task)
+            created_tasks.append(task)
         self.db.commit()
-        for task in created:
+        for task in created_tasks:
             self.db.refresh(task)
-        return created
+        return [TaskResponse.model_validate(task) for task in created_tasks]

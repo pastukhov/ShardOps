@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError
 from app.core.messages import msg
+from app.models.agent import Agent
 from app.models.artifact import Artifact
 from app.models.enums import (
     ActorType,
@@ -68,7 +69,7 @@ class ExecutionService:
             reason="task leased",
             summary="Task leased to executor",
         )
-        task.assignee_agent = agent_id
+        task.assigned_agent_id = self._coerce_agent_uuid(agent_id)
         task.lease_until = lease_until
         task.started_at = task.started_at or datetime.now(timezone.utc)
         self.runtime.ensure_active_run(task, agent_id=agent_id)
@@ -202,6 +203,8 @@ class ExecutionService:
         self.db.flush()
         task_run = self.runtime.get_active_run(task.id)
         step_run = self.runtime.get_open_step(task_run.id) if task_run else None
+        if task_run is not None:
+            artifact.run_id = task_run.id
         if step_run is not None and str(artifact.id) not in step_run.artifact_ids:
             step_run.artifact_ids = [*step_run.artifact_ids, str(artifact.id)]
             self.runtime.refresh_run_trace(task_run.id)
@@ -229,14 +232,16 @@ class ExecutionService:
         if task.status != TaskStatus.RUNNING:
             raise ConflictError("Only running tasks can be completed")
 
-        task_run, step_run = self.runtime.ensure_active_run(task, agent_id=task.assignee_agent)
+        runtime_actor_id = self._task_actor_id(task)
+        task_run, step_run = self.runtime.ensure_active_run(task, agent_id=runtime_actor_id)
         task.result_summary = payload.summary
+        task.execution_summary = payload.summary
         task.lease_until = None
         self.runtime.transition_task(
             task,
             to_status=TaskStatus.DONE,
             actor_type=ActorType.AGENT,
-            actor_id=task.assignee_agent,
+            actor_id=runtime_actor_id,
             reason="task completed",
             summary=payload.summary,
         )
@@ -245,21 +250,24 @@ class ExecutionService:
         artifact_ids: list[str] = []
         for artifact_payload in payload.artifacts:
             artifact = Artifact(task_id=task_id, **artifact_payload.model_dump())
+            artifact.run_id = task_run.id
             self.db.add(artifact)
             self.db.flush()
             artifact_ids.append(str(artifact.id))
             if str(artifact.id) not in step_run.artifact_ids:
                 step_run.artifact_ids = [*step_run.artifact_ids, str(artifact.id)]
         for new_task in payload.new_tasks:
-            status = TaskStatus.READY if not new_task.depends_on else TaskStatus.DRAFT
+            status = TaskStatus.READY if not new_task.depends_on else TaskStatus.PLANNED
             created = Task(
                 goal_id=task.goal_id,
+                project_id=task.project_id,
                 parent_task_id=task.id,
                 title=new_task.title,
                 description=new_task.description,
                 priority=new_task.priority,
                 task_type=new_task.task_type,
                 risk_level=new_task.risk_level,
+                acceptance_criteria=new_task.acceptance_criteria,
                 metadata_json={**new_task.metadata_json, "created_via": "agent"},
                 status=status,
             )
@@ -269,7 +277,7 @@ class ExecutionService:
                 task_id=created.id,
                 event_type="task_created",
                 actor_type=ActorType.AGENT,
-                actor_id=task.assignee_agent,
+                actor_id=runtime_actor_id,
                 summary=f"Generated subtask: {created.title}",
                 payload_json={"status": status.value, "parent_task_id": str(task.id)},
             )
@@ -282,10 +290,10 @@ class ExecutionService:
             task_run=task_run,
             step_run=step_run,
             actor_type=ActorType.AGENT,
-            actor_id=task.assignee_agent,
+            actor_id=runtime_actor_id,
             reason="task completed",
-            step_status=StepRunStatus.SUCCESS,
-            run_status=TaskRunStatus.DONE,
+            step_status=StepRunStatus.SUCCEEDED,
+            run_status=TaskRunStatus.SUCCEEDED,
             summary=payload.summary,
             result_payload={
                 "status": "success",
@@ -316,41 +324,42 @@ class ExecutionService:
         task = self.tasks.get(task_id)
         if task is None:
             raise NotFoundError(f"Task {task_id} not found")
-        task_run, step_run = self.runtime.ensure_active_run(task, agent_id=task.assignee_agent)
+        runtime_actor_id = self._task_actor_id(task)
+        task_run, step_run = self.runtime.ensure_active_run(task, agent_id=runtime_actor_id)
         task.result_summary = payload.summary
         task.lease_until = None
-        escalated = task.retry_count >= self.settings.execution_repeated_failure_threshold
-        next_status = TaskStatus.REVIEW if escalated else TaskStatus.FAILED
-        next_run_status = TaskRunStatus.REVIEW if escalated else TaskRunStatus.FAILED
-        next_step_status = StepRunStatus.REVIEW if escalated else StepRunStatus.FAILED
-        next_action = "request_human_review" if escalated else "retry_task"
-        failure_reason = "repeated failure escalation" if escalated else "task failed"
+        needs_human = task.retry_count >= self.settings.execution_repeated_failure_threshold
+        next_status = TaskStatus.BLOCKED if needs_human else TaskStatus.FAILED
+        next_action = "request_human_review" if needs_human else "retry_task"
+        failure_reason = "repeated failure escalation" if needs_human else "task failed"
         self.runtime.transition_task(
             task,
             to_status=next_status,
             actor_type=ActorType.AGENT,
-            actor_id=task.assignee_agent,
+            actor_id=runtime_actor_id,
             reason=failure_reason,
             summary=payload.summary,
         )
+        if needs_human:
+            task.blocked_reason = "repeated_failure"
         self.runtime.finalize_step_and_run(
             task,
             task_run=task_run,
             step_run=step_run,
             actor_type=ActorType.AGENT,
-            actor_id=task.assignee_agent,
+            actor_id=runtime_actor_id,
             reason=failure_reason,
-            step_status=next_step_status,
-            run_status=next_run_status,
+            step_status=StepRunStatus.FAILED,
+            run_status=TaskRunStatus.FAILED,
             summary=payload.summary,
             result_payload={
-                "status": "partial" if escalated else "failed",
+                "status": "failed",
                 "summary": payload.summary,
                 "artifacts": [],
                 "logs": [],
-                "error_code": "repeated_failure" if escalated else "task_failed",
+                "error_code": "repeated_failure" if needs_human else "task_failed",
                 "error_message": payload.summary,
-                "requires_human": escalated,
+                "requires_human": needs_human,
                 "suggested_next_action": next_action,
             },
         )
@@ -475,14 +484,15 @@ class ExecutionService:
         task = self.tasks.get(task_id)
         if task is None:
             raise NotFoundError(f"Task {task_id} not found")
-        task_run, step_run = self.runtime.ensure_active_run(task, agent_id=task.assignee_agent)
+        runtime_actor_id = self._task_actor_id(task)
+        task_run, step_run = self.runtime.ensure_active_run(task, agent_id=runtime_actor_id)
         task.blocked_reason = payload.reason
         task.lease_until = None
         self.runtime.transition_task(
             task,
             to_status=TaskStatus.BLOCKED,
             actor_type=ActorType.AGENT,
-            actor_id=task.assignee_agent,
+            actor_id=runtime_actor_id,
             reason=payload.reason,
             summary=payload.reason,
         )
@@ -491,13 +501,13 @@ class ExecutionService:
             task_run=task_run,
             step_run=step_run,
             actor_type=ActorType.AGENT,
-            actor_id=task.assignee_agent,
+            actor_id=runtime_actor_id,
             reason=payload.reason,
-            step_status=StepRunStatus.BLOCKED,
-            run_status=TaskRunStatus.BLOCKED,
+            step_status=StepRunStatus.FAILED,
+            run_status=TaskRunStatus.FAILED,
             summary=payload.reason,
             result_payload={
-                "status": "partial",
+                "status": "failed",
                 "summary": payload.reason,
                 "artifacts": [],
                 "logs": [],
@@ -510,3 +520,15 @@ class ExecutionService:
         self.db.commit()
         self.db.refresh(task)
         return task
+
+    def _coerce_agent_uuid(self, value: str | None) -> uuid.UUID | None:
+        if not value:
+            return None
+        try:
+            candidate = uuid.UUID(value)
+        except ValueError:
+            return None
+        return candidate if self.db.get(Agent, candidate) is not None else None
+
+    def _task_actor_id(self, task: Task) -> str | None:
+        return str(task.assigned_agent_id) if task.assigned_agent_id else None

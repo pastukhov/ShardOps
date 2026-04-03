@@ -23,7 +23,13 @@ class TaskRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status: Mapped[TaskRunStatus] = mapped_column(
         Enum(TaskRunStatus, name="task_run_status", values_callable=enum_values),
         nullable=False,
-        default=TaskRunStatus.RUNNING,
+        default=TaskRunStatus.PENDING,
+        index=True,
+    )
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
     final_outcome: Mapped[str | None] = mapped_column(String(255))
@@ -37,8 +43,12 @@ class TaskRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     trace_summary: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    input_payload: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    exit_summary: Mapped[str | None] = mapped_column(Text)
+    error_summary: Mapped[str | None] = mapped_column(Text)
 
     task: Mapped["Task"] = relationship("Task", back_populates="runs")
+    agent: Mapped["Agent | None"] = relationship("Agent", back_populates="task_runs")
     steps: Mapped[list["StepRun"]] = relationship(
         "StepRun",
         back_populates="task_run",
@@ -55,6 +65,14 @@ class TaskRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="task_run",
         cascade="all, delete-orphan",
     )
+    artifacts: Mapped[list["Artifact"]] = relationship(
+        "Artifact",
+        back_populates="run",
+        cascade="all, delete-orphan",
+    )
+
+
+from app.models.agent import Agent
 
 
 class StepRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -145,5 +163,9 @@ class AuditEvent(UUIDPrimaryKeyMixin, Base):
     )
 
     task: Mapped["Task"] = relationship("Task", back_populates="audit_events")
-    task_run: Mapped["TaskRun | None"] = relationship("TaskRun", back_populates="audit_events")
-    step_run: Mapped["StepRun | None"] = relationship("StepRun", back_populates="audit_events")
+    task_run: Mapped["TaskRun | None"] = relationship(
+        "TaskRun", back_populates="audit_events"
+    )
+    step_run: Mapped["StepRun | None"] = relationship(
+        "StepRun", back_populates="audit_events"
+    )

@@ -28,6 +28,12 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
         nullable=False,
         index=True,
     )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     parent_task_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("tasks.id", ondelete="SET NULL"),
@@ -37,11 +43,13 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[TaskStatus] = mapped_column(
         Enum(TaskStatus, name="task_status", values_callable=enum_values),
-        default=TaskStatus.DRAFT,
+        default=TaskStatus.NEW,
         nullable=False,
         index=True,
     )
-    priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False, index=True)
+    priority: Mapped[int] = mapped_column(
+        Integer, default=0, nullable=False, index=True
+    )
     task_type: Mapped[TaskType] = mapped_column(
         Enum(TaskType, name="task_type", values_callable=enum_values),
         default=TaskType.OTHER,
@@ -52,11 +60,18 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
         default=RiskLevel.SAFE,
         nullable=False,
     )
-    assignee_agent: Mapped[str | None] = mapped_column(String(255))
+    assigned_agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     max_retries: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     blocked_reason: Mapped[str | None] = mapped_column(Text)
     result_summary: Mapped[str | None] = mapped_column(Text)
+    acceptance_criteria: Mapped[str | None] = mapped_column(Text)
+    execution_summary: Mapped[str | None] = mapped_column(Text)
     context_snapshot: Mapped[dict | None] = mapped_column(JSONB)
     original_plan: Mapped[dict | None] = mapped_column(JSONB)
     current_plan: Mapped[dict | None] = mapped_column(JSONB)
@@ -83,6 +98,12 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
     unnecessary_subtask_count: Mapped[int | None] = mapped_column(Integer)
 
     goal: Mapped["Goal"] = relationship("Goal", back_populates="tasks")
+    project: Mapped["Project"] = relationship("Project", back_populates="tasks")
+    assigned_agent: Mapped["Agent | None"] = relationship(
+        "Agent",
+        back_populates="assigned_tasks",
+        foreign_keys=[assigned_agent_id],
+    )
     parent_task: Mapped["Task | None"] = relationship("Task", remote_side="Task.id")
     dependencies: Mapped[list["TaskDependency"]] = relationship(
         "TaskDependency",
@@ -93,12 +114,7 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
     artifacts: Mapped[list["Artifact"]] = relationship(
         "Artifact", back_populates="task", cascade="all, delete-orphan"
     )
-    logs: Mapped[list["ExecutionLog"]] = relationship(
-        "ExecutionLog", back_populates="task", cascade="all, delete-orphan"
-    )
-    approvals: Mapped[list["ApprovalRequest"]] = relationship(
-        "ApprovalRequest", back_populates="task", cascade="all, delete-orphan"
-    )
+
     runs: Mapped[list["TaskRun"]] = relationship(
         "TaskRun",
         back_populates="task",
@@ -117,12 +133,33 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
         cascade="all, delete-orphan",
         order_by="AuditEvent.created_at",
     )
+    logs: Mapped[list["ExecutionLog"]] = relationship(
+        "ExecutionLog",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="ExecutionLog.created_at",
+    )
+    approvals: Mapped[list["ApprovalRequest"]] = relationship(
+        "ApprovalRequest",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="ApprovalRequest.created_at",
+    )
     memory_records: Mapped[list["MemoryRecord"]] = relationship(
         "MemoryRecord",
         back_populates="task",
         cascade="all, delete-orphan",
         order_by="MemoryRecord.created_at",
     )
+
+
+from app.models.agent import Agent
+from app.models.approval_request import ApprovalRequest
+from app.models.goal import Goal
+from app.models.project import Project
+from app.models.artifact import Artifact
+from app.models.execution_log import ExecutionLog
+from app.models.runtime import TaskRun
 
 
 class TaskDependency(UUIDPrimaryKeyMixin, Base):

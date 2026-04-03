@@ -72,7 +72,7 @@ class TaskRepository:
             select(Task)
             .join(Goal, Goal.id == Task.goal_id)
             .where(Goal.status == "active")
-            .where(Task.status.in_([TaskStatus.READY, TaskStatus.DRAFT]))
+            .where(Task.status.in_([TaskStatus.READY, TaskStatus.PLANNED]))
             .where(Task.needs_approval.is_(False))
             .where(or_(Task.lease_until.is_(None), Task.lease_until <= now))
             .order_by(Task.priority.desc(), Task.created_at.asc())
@@ -86,7 +86,7 @@ class TaskRepository:
                 select(TaskDependency).where(TaskDependency.task_id == task.id)
             ).all()
             if not dependencies:
-                if task.status == TaskStatus.DRAFT:
+                if task.status == TaskStatus.PLANNED:
                     task.status = TaskStatus.READY
                 return task
             dep_ids = [dep.depends_on_task_id for dep in dependencies]
@@ -97,7 +97,7 @@ class TaskRepository:
                 .where(Task.status == TaskStatus.DONE)
             )
             if done_count == len(dep_ids):
-                if task.status == TaskStatus.DRAFT:
+                if task.status == TaskStatus.PLANNED:
                     task.status = TaskStatus.READY
                 return task
         return None

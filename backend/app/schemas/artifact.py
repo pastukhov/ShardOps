@@ -10,6 +10,8 @@ class ArtifactCreate(BaseModel):
     artifact_type: ArtifactType
     name: str
     uri: str | None = None
+    mime_type: str | None = None
+    size: int | None = None
     summary: str | None = None
     content_text: str | None = None
     metadata_json: dict = Field(default_factory=dict)
@@ -17,9 +19,12 @@ class ArtifactCreate(BaseModel):
 
 class ArtifactResponse(TimestampedResponse):
     task_id: uuid.UUID
+    run_id: uuid.UUID | None = None
     artifact_type: ArtifactType
     name: str
     uri: str | None = None
+    mime_type: str | None = None
+    size: int | None = None
     summary: str | None = None
     content_text: str | None = None
     metadata_json: dict
