@@ -29,6 +29,27 @@ export type TaskRunStatus =
   | "failed"
   | "cancelled";
 
+export type RepositoryStatus = "pending" | "ready" | "error" | "archived";
+export type WorkspaceStatus =
+  | "pending"
+  | "ready"
+  | "active"
+  | "completed"
+  | "cleanup_pending"
+  | "cleaned";
+export type WorkspaceRetentionPolicy =
+  | "delete_on_completion"
+  | "retain_until_cleanup"
+  | "retain";
+export type WorkspaceCleanupState = "none" | "requested" | "in_progress" | "completed" | "failed";
+export type ExecutionProfile =
+  | "read_only_analysis"
+  | "repo_modify"
+  | "repo_modify_and_commit"
+  | "delivery_prepare";
+export type DeliveryType = "branch_only" | "commit_created" | "pr_ready" | "mr_ready";
+export type DeliveryStatus = "pending" | "prepared" | "reviewed" | "approved" | "rejected";
+
 export type AgentStatus = "online" | "offline" | "busy";
 export type AgentType = "planner" | "executor" | "reviewer" | "generalist";
 export type TaskType =
@@ -51,7 +72,11 @@ export type ArtifactType =
   | "structured_json"
   | "log_bundle"
   | "patch_diff"
-  | "generated_file";
+  | "generated_file"
+  | "changed_files_json"
+  | "commit_metadata_json"
+  | "delivery_manifest"
+  | "workspace_snapshot_metadata";
 
 export interface Project {
   id: string;
@@ -71,6 +96,56 @@ export interface Agent {
   last_seen_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface Repository {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  project_id: string;
+  name: string;
+  provider_type: string;
+  remote_url: string;
+  default_branch: string;
+  auth_mode_metadata: Record<string, unknown>;
+  local_cache_path: string | null;
+  status: RepositoryStatus;
+  last_accessed_at: string | null;
+  notes: string | null;
+}
+
+export interface Workspace {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  run_id: string;
+  repository_id: string;
+  path: string;
+  base_revision: string | null;
+  branch_name: string | null;
+  status: WorkspaceStatus;
+  last_used_at: string | null;
+  retention_policy: WorkspaceRetentionPolicy;
+  cleanup_state: WorkspaceCleanupState;
+  cleanup_requested_at: string | null;
+  cleanup_completed_at: string | null;
+  metadata_summary: string | null;
+}
+
+export interface Delivery {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  run_id: string;
+  repository_id: string;
+  branch_name: string;
+  commit_sha: string | null;
+  delivery_type: DeliveryType;
+  status: DeliveryStatus;
+  target_ref: string | null;
+  summary: string | null;
+  changed_files_summary: Record<string, unknown>;
+  review_notes: string | null;
 }
 
 export interface Goal {
@@ -130,6 +205,7 @@ export interface TaskRun {
   agent_id: string | null;
   run_number: number;
   status: TaskRunStatus;
+  execution_profile: ExecutionProfile;
   final_outcome?: string | null;
   replan_count?: number;
   input_payload: Record<string, unknown>;
@@ -169,6 +245,11 @@ export interface Artifact {
   id: string;
   task_id: string;
   run_id: string | null;
+  project_id?: string | null;
+  goal_id?: string | null;
+  repository_id?: string | null;
+  workspace_id?: string | null;
+  delivery_id?: string | null;
   artifact_type: ArtifactType;
   name: string;
   uri: string | null;
@@ -220,6 +301,11 @@ export interface MemoryRecord {
   updated_at: string;
 }
 
+export interface ExecutionProfileDescriptor {
+  profile: ExecutionProfile;
+  allowed_actions: Record<string, boolean>;
+}
+
 export interface GoalListResponse {
   items: Goal[];
   total: number;
@@ -237,6 +323,21 @@ export interface ProjectListResponse {
 
 export interface AgentListResponse {
   items: Agent[];
+  total: number;
+}
+
+export interface RepositoryListResponse {
+  items: Repository[];
+  total: number;
+}
+
+export interface WorkspaceListResponse {
+  items: Workspace[];
+  total: number;
+}
+
+export interface DeliveryListResponse {
+  items: Delivery[];
   total: number;
 }
 
@@ -316,6 +417,25 @@ export interface TaskRunListResponse {
   items: TaskRun[];
 }
 
+export interface ExecutionProfileListResponse {
+  items: ExecutionProfileDescriptor[];
+}
+
+export interface RepositoryListResponse {
+  items: Repository[];
+  total: number;
+}
+
+export interface WorkspaceListResponse {
+  items: Workspace[];
+  total: number;
+}
+
+export interface DeliveryListResponse {
+  items: Delivery[];
+  total: number;
+}
+
 export interface DispatchResponse {
   dispatched: Array<{ task_id: string; run_id: string; agent_id: string }>;
   count: number;
@@ -348,6 +468,95 @@ export interface TaskReviewInput {
   memory_usefulness: "useful" | "noisy" | "not_needed";
   manual_rescue_needed: boolean;
   unnecessary_subtask_count: number;
+}
+
+export interface RepositoryCreateInput {
+  project_id: string;
+  name: string;
+  provider_type?: string;
+  remote_url: string;
+  default_branch?: string;
+  auth_mode_metadata?: Record<string, unknown>;
+  local_cache_path?: string | null;
+  notes?: string | null;
+}
+
+export interface RepositoryUpdateInput {
+  name?: string | null;
+  provider_type?: string | null;
+  remote_url?: string | null;
+  default_branch?: string | null;
+  auth_mode_metadata?: Record<string, unknown> | null;
+  local_cache_path?: string | null;
+  status?: RepositoryStatus | null;
+  last_accessed_at?: string | null;
+  notes?: string | null;
+}
+
+export interface RepositoryResponse extends Repository {}
+
+export interface RepositoryCheckResponse {
+  repository_id: string;
+  accessible: boolean;
+  detail: string;
+}
+
+export interface WorkspaceCreateInput {
+  run_id: string;
+  repository_id: string;
+  path?: string | null;
+  base_revision?: string | null;
+  branch_name?: string | null;
+  status?: WorkspaceStatus;
+  retention_policy?: WorkspaceRetentionPolicy;
+  metadata_summary?: string | null;
+}
+
+export interface WorkspaceUpdateInput {
+  status?: WorkspaceStatus | null;
+  path?: string | null;
+  base_revision?: string | null;
+  branch_name?: string | null;
+  retention_policy?: WorkspaceRetentionPolicy | null;
+  cleanup_state?: WorkspaceCleanupState | null;
+  metadata_summary?: string | null;
+  last_used_at?: string | null;
+}
+
+export interface WorkspaceRetainInput {
+  retention_policy?: WorkspaceRetentionPolicy;
+}
+
+export interface WorkspaceResponse extends Workspace {}
+
+export interface DeliveryCreateInput {
+  run_id: string;
+  repository_id?: string | null;
+  branch_name?: string | null;
+  commit_sha?: string | null;
+  delivery_type?: DeliveryType;
+  target_ref?: string | null;
+  summary?: string | null;
+  changed_files_summary?: Record<string, unknown>;
+  review_notes?: string | null;
+}
+
+export interface DeliveryReviewInput {
+  review_notes?: string | null;
+}
+
+export interface DeliveryResponse extends Delivery {}
+
+export interface DeliveryPrepareInput {
+  run_id: string;
+  repository_id?: string | null;
+  branch_name?: string | null;
+  commit_sha?: string | null;
+  delivery_type?: DeliveryType;
+  target_ref?: string | null;
+  summary?: string | null;
+  changed_files_summary?: Record<string, unknown>;
+  review_notes?: string | null;
 }
 
 export type DemoMode = "mixed" | "success" | "block" | "fail";

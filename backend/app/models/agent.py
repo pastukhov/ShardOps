@@ -18,6 +18,16 @@ def default_capabilities() -> dict[str, bool]:
         "can_edit_files": False,
         "can_run_shell": False,
         "can_emit_artifacts": False,
+        "can_manage_workspace": False,
+        "can_clone_repo": False,
+        "can_modify_repo": False,
+        "can_commit_changes": False,
+        "can_prepare_delivery": False,
+        "can_generate_diff": False,
+        "can_run_profile:read_only_analysis": True,
+        "can_run_profile:repo_modify": False,
+        "can_run_profile:repo_modify_and_commit": False,
+        "can_run_profile:delivery_prepare": False,
     }
 
 

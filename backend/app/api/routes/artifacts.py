@@ -14,11 +14,24 @@ router = APIRouter(prefix="/artifacts", tags=["artifacts"])
 
 @router.get("", response_model=ArtifactListResponse)
 def list_artifacts(
+    project_id: uuid.UUID | None = Query(default=None),
+    goal_id: uuid.UUID | None = Query(default=None),
     task_id: uuid.UUID | None = Query(default=None),
     run_id: uuid.UUID | None = Query(default=None),
+    repository_id: uuid.UUID | None = Query(default=None),
+    workspace_id: uuid.UUID | None = Query(default=None),
+    delivery_id: uuid.UUID | None = Query(default=None),
     db: Session = Depends(get_db_session),
 ) -> ArtifactListResponse:
-    items = ArtifactService(db).list_artifacts(task_id=task_id, run_id=run_id)
+    items = ArtifactService(db).list_artifacts(
+        project_id=project_id,
+        goal_id=goal_id,
+        task_id=task_id,
+        run_id=run_id,
+        repository_id=repository_id,
+        workspace_id=workspace_id,
+        delivery_id=delivery_id,
+    )
     return ArtifactListResponse(items=items)
 
 

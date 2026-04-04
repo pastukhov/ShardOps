@@ -47,6 +47,10 @@ class ArtifactType(StrEnum):
     LOG_BUNDLE = "log_bundle"
     PATCH_DIFF = "patch_diff"
     GENERATED_FILE = "generated_file"
+    CHANGED_FILES_JSON = "changed_files_json"
+    COMMIT_METADATA_JSON = "commit_metadata_json"
+    DELIVERY_MANIFEST = "delivery_manifest"
+    WORKSPACE_SNAPSHOT_METADATA = "workspace_snapshot_metadata"
 
 
 class AgentStatus(StrEnum):
@@ -60,6 +64,58 @@ class AgentType(StrEnum):
     EXECUTOR = "executor"
     REVIEWER = "reviewer"
     GENERALIST = "generalist"
+
+
+class RepositoryStatus(StrEnum):
+    PENDING = "pending"
+    READY = "ready"
+    ERROR = "error"
+    ARCHIVED = "archived"
+
+
+class WorkspaceStatus(StrEnum):
+    PENDING = "pending"
+    READY = "ready"
+    ACTIVE = "active"
+    COMPLETED = "completed"
+    CLEANUP_PENDING = "cleanup_pending"
+    CLEANED = "cleaned"
+
+
+class WorkspaceRetentionPolicy(StrEnum):
+    DELETE_ON_COMPLETION = "delete_on_completion"
+    RETAIN_UNTIL_CLEANUP = "retain_until_cleanup"
+    RETAIN = "retain"
+
+
+class WorkspaceCleanupState(StrEnum):
+    NONE = "none"
+    REQUESTED = "requested"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class ExecutionProfile(StrEnum):
+    READ_ONLY_ANALYSIS = "read_only_analysis"
+    REPO_MODIFY = "repo_modify"
+    REPO_MODIFY_AND_COMMIT = "repo_modify_and_commit"
+    DELIVERY_PREPARE = "delivery_prepare"
+
+
+class DeliveryType(StrEnum):
+    BRANCH_ONLY = "branch_only"
+    COMMIT_CREATED = "commit_created"
+    PR_READY = "pr_ready"
+    MR_READY = "mr_ready"
+
+
+class DeliveryStatus(StrEnum):
+    PENDING = "pending"
+    PREPARED = "prepared"
+    REVIEWED = "reviewed"
+    APPROVED = "approved"
+    REJECTED = "rejected"
 
 
 class StepRunStatus(StrEnum):

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.models.enums import (
     ActorType,
     ApprovalStatus,
+    ExecutionProfile,
     MemoryCandidateStatus,
     MemoryDirection,
     StepRunStatus,
@@ -62,6 +63,7 @@ class TaskRunSummary(ORMModel):
     input_payload: dict = Field(default_factory=dict)
     exit_summary: str | None = None
     error_summary: str | None = None
+    execution_profile: ExecutionProfile
 
 
 class StepRunSummary(ORMModel):
@@ -100,6 +102,15 @@ class DispatchItemResponse(BaseModel):
 class DispatchResponse(BaseModel):
     dispatched: list[DispatchItemResponse]
     count: int
+
+
+class ExecutionProfileDescriptor(BaseModel):
+    profile: ExecutionProfile
+    allowed_actions: dict[str, bool]
+
+
+class ExecutionProfileListResponse(BaseModel):
+    items: list[ExecutionProfileDescriptor]
 
 
 class AuditEventResponse(ORMModel):

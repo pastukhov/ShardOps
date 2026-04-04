@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timezone
 from statistics import median
+import math
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -50,6 +51,7 @@ class ObservabilityService:
         )
 
     def get_metrics(self) -> V02MetricsResponse:
+        repo_metrics = self._repo_execution_metrics()
         return V02MetricsResponse(
             tasks_total=self.db.scalar(select(func.count()).select_from(Task)) or 0,
             tasks_by_status=self._count_by_enum(Task, Task.status),
@@ -69,7 +71,46 @@ class ObservabilityService:
                 select(func.count()).select_from(Agent).where(Agent.status == AgentStatus.ONLINE)
             )
             or 0,
+            **repo_metrics,
         )
+
+    def get_prometheus_metrics(self) -> str:
+        metrics = self.get_metrics()
+        lines = [
+            "# HELP shardops_repo_backed_runs_started_total Repository-backed runs started.",
+            "# TYPE shardops_repo_backed_runs_started_total counter",
+            f"shardops_repo_backed_runs_started_total {metrics.repo_backed_runs_started}",
+            "# HELP shardops_workspace_creations_total Workspace creations total.",
+            "# TYPE shardops_workspace_creations_total counter",
+            f"shardops_workspace_creations_total {metrics.workspace_creations_total}",
+            "# HELP shardops_workspace_cleanup_total Workspace cleanups completed.",
+            "# TYPE shardops_workspace_cleanup_total counter",
+            f"shardops_workspace_cleanup_total {metrics.workspace_cleanup_total}",
+            "# HELP shardops_policy_denials_total Policy denials total.",
+            "# TYPE shardops_policy_denials_total counter",
+            f"shardops_policy_denials_total {metrics.policy_denials_total}",
+            "# HELP shardops_diff_artifacts_generated_total Diff artifacts generated total.",
+            "# TYPE shardops_diff_artifacts_generated_total counter",
+            f"shardops_diff_artifacts_generated_total {metrics.diff_artifacts_generated_total}",
+            "# HELP shardops_commits_created_total Commits created total.",
+            "# TYPE shardops_commits_created_total counter",
+            f"shardops_commits_created_total {metrics.commits_created_total}",
+            "# HELP shardops_deliveries_prepared_total Deliveries prepared total.",
+            "# TYPE shardops_deliveries_prepared_total counter",
+            f"shardops_deliveries_prepared_total {metrics.deliveries_prepared_total}",
+        ]
+        if metrics.repo_backed_run_duration_p50_seconds is not None:
+            lines.extend(
+                [
+                    "# HELP shardops_repo_backed_run_duration_seconds Repository-backed run duration quantiles.",
+                    "# TYPE shardops_repo_backed_run_duration_seconds summary",
+                    "shardops_repo_backed_run_duration_seconds{quantile=\"0.5\"} "
+                    f"{metrics.repo_backed_run_duration_p50_seconds}",
+                    "shardops_repo_backed_run_duration_seconds{quantile=\"0.95\"} "
+                    f"{metrics.repo_backed_run_duration_p95_seconds}",
+                ]
+            )
+        return "\n".join(lines) + "\n"
 
     def _runtime_metrics(
         self,
@@ -226,3 +267,42 @@ class ObservabilityService:
     def _count_by_enum(self, model: object, field: object) -> dict[str, int]:
         rows = self.db.execute(select(field, func.count()).select_from(model).group_by(field)).all()
         return {str(status): count for status, count in rows if status is not None}
+
+    def _repo_execution_metrics(self) -> dict[str, int | float | None]:
+        repo_runs = [
+            run
+            for run in self.db.scalars(select(TaskRun)).all()
+            if (run.input_payload or {}).get("repository_id") is not None
+        ]
+        events = list(self.db.scalars(select(AuditEvent)).all())
+        artifacts = list(self.db.scalars(select(Artifact)).all())
+        durations = sorted(
+            [
+                (run.finished_at - run.started_at).total_seconds()
+                for run in repo_runs
+                if run.started_at is not None and run.finished_at is not None
+            ]
+        )
+        return {
+            "repo_backed_runs_started": len(repo_runs),
+            "workspace_creations_total": sum(1 for event in events if event.event_type == "workspace_created"),
+            "workspace_cleanup_total": sum(
+                1 for event in events if event.event_type == "workspace_cleanup_completed"
+            ),
+            "policy_denials_total": sum(1 for event in events if event.event_type == "policy_denied"),
+            "diff_artifacts_generated_total": sum(
+                1 for artifact in artifacts if str(artifact.artifact_type) == "patch_diff"
+            ),
+            "commits_created_total": sum(1 for event in events if event.event_type == "commit_created"),
+            "deliveries_prepared_total": sum(
+                1 for event in events if event.event_type == "delivery_prepared"
+            ),
+            "repo_backed_run_duration_p50_seconds": self._quantile(durations, 0.5),
+            "repo_backed_run_duration_p95_seconds": self._quantile(durations, 0.95),
+        }
+
+    def _quantile(self, values: list[float], quantile: float) -> float | None:
+        if not values:
+            return None
+        index = max(math.ceil(len(values) * quantile) - 1, 0)
+        return values[min(index, len(values) - 1)]

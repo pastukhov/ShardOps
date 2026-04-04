@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
-from app.models.agent import Agent
+from app.models.agent import Agent, default_capabilities
 from app.models.enums import AgentStatus
 from app.schemas.agent import AgentCreate, AgentUpdate
 
@@ -26,7 +26,9 @@ class AgentService:
         return agent
 
     def create_agent(self, payload: AgentCreate) -> Agent:
-        agent = Agent(**payload.model_dump())
+        data = payload.model_dump()
+        data["capabilities"] = {**default_capabilities(), **(data.get("capabilities") or {})}
+        agent = Agent(**data)
         if agent.status in {AgentStatus.ONLINE, AgentStatus.BUSY} and agent.last_seen_at is None:
             agent.last_seen_at = datetime.now(timezone.utc)
         self.db.add(agent)
@@ -41,7 +43,7 @@ class AgentService:
             if payload.status in {AgentStatus.ONLINE, AgentStatus.BUSY}:
                 agent.last_seen_at = payload.last_seen_at or datetime.now(timezone.utc)
         if payload.capabilities is not None:
-            agent.capabilities = payload.capabilities
+            agent.capabilities = {**default_capabilities(), **payload.capabilities}
         if payload.last_seen_at is not None:
             agent.last_seen_at = payload.last_seen_at
         self.db.commit()

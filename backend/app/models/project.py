@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from sqlalchemy import String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -23,7 +25,13 @@ class Project(UUIDPrimaryKeyMixin, TimestampMixin, MetadataMixin, Base):
         back_populates="project",
         cascade="all, delete-orphan",
     )
+    repositories: Mapped[list["Repository"]] = relationship(
+        "Repository",
+        back_populates="project",
+        cascade="all, delete-orphan",
+    )
 
-
-from app.models.goal import Goal
-from app.models.task import Task
+if TYPE_CHECKING:
+    from app.models.goal import Goal
+    from app.models.repository import Repository
+    from app.models.task import Task

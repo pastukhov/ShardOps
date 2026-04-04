@@ -54,3 +54,12 @@ class V02MetricsResponse(BaseModel):
     artifacts_by_type: dict[str, int]
     agents_total: int
     agents_online: int
+    repo_backed_runs_started: int = 0
+    workspace_creations_total: int = 0
+    workspace_cleanup_total: int = 0
+    policy_denials_total: int = 0
+    diff_artifacts_generated_total: int = 0
+    commits_created_total: int = 0
+    deliveries_prepared_total: int = 0
+    repo_backed_run_duration_p50_seconds: float | None = None
+    repo_backed_run_duration_p95_seconds: float | None = None

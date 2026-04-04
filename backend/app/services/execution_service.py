@@ -1,5 +1,10 @@
 import uuid
+import json
+import logging
+import shutil
+import subprocess
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 from sqlalchemy import select
@@ -13,15 +18,19 @@ from app.models.enums import (
     ActorType,
     AgentStatus,
     ArtifactType,
+    ExecutionProfile,
     LogSource,
     MemoryDirection,
     StepRunStatus,
     TaskRunStatus,
     TaskStatus,
+    WorkspaceRetentionPolicy,
+    WorkspaceStatus,
 )
 from app.models.execution_log import ExecutionLog
 from app.models.runtime import AuditEvent, StepRun, TaskRun
 from app.models.task import Task, TaskDependency
+from app.models.repository import Repository
 from app.repositories.task_repository import TaskRepository
 from app.schemas.artifact import ArtifactCreate
 from app.schemas.execution import (
@@ -45,6 +54,11 @@ from app.schemas.log import LogCreate
 from app.services.artifact_service import ArtifactService
 from app.services.runtime_service import RuntimeService
 from app.services.memory_service import MemoryReadCheckpoint, MemoryService
+from app.services.workspace_service import WorkspaceService
+from app.schemas.workspace import WorkspaceCreate
+
+
+logger = logging.getLogger(__name__)
 
 
 class ExecutionService:
@@ -664,6 +678,12 @@ class ExecutionService:
         return candidate if self.db.get(Agent, candidate) is not None else None
 
     def _do_execute(self, task: Task, run: TaskRun) -> dict[str, object]:
+        repository_id = (run.input_payload or {}).get("repository_id") or (task.metadata_json or {}).get(
+            "repository_id"
+        )
+        if repository_id:
+            return self._do_execute_repository_task(task, run, repository_id=repository_id)
+
         artifact = ArtifactService(self.db).store_artifact(
             run_id=run.id,
             task_id=task.id,
@@ -672,8 +692,302 @@ class ExecutionService:
             content=f"# {task.title}\n\nExecuted successfully.\n",
             mime_type="text/markdown",
             summary=f"Execution report for {task.title}",
+            project_id=task.project_id,
+            goal_id=task.goal_id,
         )
         return {"summary": "Task executed successfully", "artifact_ids": [str(artifact.id)]}
+
+    def _do_execute_repository_task(
+        self,
+        task: Task,
+        run: TaskRun,
+        *,
+        repository_id: str | uuid.UUID,
+    ) -> dict[str, object]:
+        repository = self._get_repository(repository_id)
+        workspace_service = WorkspaceService(self.db)
+        workspace = workspace_service.get_workspace_for_run(run.id)
+        if workspace is None:
+            workspace = workspace_service.create_workspace(
+                WorkspaceCreate(
+                    run_id=run.id,
+                    repository_id=repository.id,
+                    path=str(Path(self.settings.workspace_root) / str(run.id)),
+                    base_revision=str((run.input_payload or {}).get("base_revision") or repository.default_branch),
+                    branch_name=self._workspace_branch_name(run),
+                    status=WorkspaceStatus.PENDING,
+                    retention_policy=WorkspaceRetentionPolicy.RETAIN_UNTIL_CLEANUP,
+                    metadata_summary="Repository-backed execution workspace",
+                )
+            )
+
+        workspace_path = Path(workspace.path)
+        if workspace_path.exists():
+            shutil.rmtree(workspace_path)
+        workspace_path.parent.mkdir(parents=True, exist_ok=True)
+
+        clone_source = repository.remote_url
+        if repository.local_cache_path and Path(repository.local_cache_path).exists():
+            clone_source = repository.local_cache_path
+        self._git(["clone", clone_source, str(workspace_path)])
+        logger.info(
+            "repository cloned into workspace",
+            extra={
+                "repository_id": str(repository.id),
+                "workspace_id": str(workspace.id),
+                "run_id": str(run.id),
+                "task_id": str(task.id),
+                "agent_id": str(run.agent_id) if run.agent_id else None,
+            },
+        )
+        workspace_service.transition_workspace(workspace, WorkspaceStatus.READY)
+        self.runtime.log_event(
+            task_id=task.id,
+            task_run_id=run.id,
+            event_type="repository_cloned",
+            actor_type=ActorType.SYSTEM,
+            summary=f"Repository cloned from {clone_source}",
+            payload_json={"workspace_id": str(workspace.id), "repository_id": str(repository.id)},
+        )
+
+        base_ref = workspace.base_revision or repository.default_branch
+        self._git(["checkout", base_ref], cwd=workspace_path)
+        resolved_base_revision = self._git(["rev-parse", "HEAD"], cwd=workspace_path).strip()
+        workspace.base_revision = resolved_base_revision
+        logger.info(
+            "workspace base revision selected",
+            extra={
+                "repository_id": str(repository.id),
+                "workspace_id": str(workspace.id),
+                "run_id": str(run.id),
+                "task_id": str(task.id),
+                "branch_name": workspace.branch_name,
+                "base_revision": resolved_base_revision,
+            },
+        )
+        self.runtime.log_event(
+            task_id=task.id,
+            task_run_id=run.id,
+            event_type="base_revision_selected",
+            actor_type=ActorType.SYSTEM,
+            summary=f"Base revision {resolved_base_revision}",
+            payload_json={"workspace_id": str(workspace.id), "base_revision": resolved_base_revision},
+        )
+
+        branch_name = workspace.branch_name or self._workspace_branch_name(run)
+        self._git(["checkout", "-B", branch_name], cwd=workspace_path)
+        workspace.branch_name = branch_name
+        workspace_service.transition_workspace(workspace, WorkspaceStatus.ACTIVE)
+        repository.last_accessed_at = datetime.now(timezone.utc)
+        logger.info(
+            "workspace branch created",
+            extra={
+                "repository_id": str(repository.id),
+                "workspace_id": str(workspace.id),
+                "run_id": str(run.id),
+                "task_id": str(task.id),
+                "branch_name": branch_name,
+                "base_revision": resolved_base_revision,
+            },
+        )
+        self.runtime.log_event(
+            task_id=task.id,
+            task_run_id=run.id,
+            event_type="branch_created",
+            actor_type=ActorType.SYSTEM,
+            summary=f"Workspace branch {branch_name}",
+            payload_json={"workspace_id": str(workspace.id), "branch_name": branch_name},
+        )
+
+        if run.execution_profile == ExecutionProfile.READ_ONLY_ANALYSIS:
+            denial = "Execution profile does not allow repository modification"
+            logger.info(
+                "repository modification blocked by policy",
+                extra={
+                    "repository_id": str(repository.id),
+                    "workspace_id": str(workspace.id),
+                    "run_id": str(run.id),
+                    "task_id": str(task.id),
+                    "agent_id": str(run.agent_id) if run.agent_id else None,
+                    "branch_name": branch_name,
+                    "base_revision": resolved_base_revision,
+                },
+            )
+            self.runtime.log_event(
+                task_id=task.id,
+                task_run_id=run.id,
+                event_type="policy_denied",
+                actor_type=ActorType.SYSTEM,
+                reason=denial,
+                summary=denial,
+                payload_json={"execution_profile": run.execution_profile.value},
+            )
+            artifact = ArtifactService(self.db).store_artifact(
+                run_id=run.id,
+                task_id=task.id,
+                artifact_type=ArtifactType.WORKSPACE_SNAPSHOT_METADATA,
+                name="workspace-snapshot.json",
+                content=json.dumps(
+                    {
+                        "workspace_id": str(workspace.id),
+                        "branch_name": branch_name,
+                        "base_revision": resolved_base_revision,
+                        "policy_denial": denial,
+                    },
+                    indent=2,
+                ),
+                mime_type="application/json",
+                summary="Workspace snapshot metadata",
+                project_id=task.project_id,
+                goal_id=task.goal_id,
+                repository_id=repository.id,
+                workspace_id=workspace.id,
+            )
+            workspace_service.transition_workspace(workspace, WorkspaceStatus.COMPLETED)
+            return {"summary": denial, "artifact_ids": [str(artifact.id)]}
+
+        output_file = workspace_path / "shardops-output.md"
+        output_file.write_text(
+            f"# {task.title}\n\nRun {run.run_number} completed in workspace {workspace.id}.\n",
+            encoding="utf-8",
+        )
+        self.runtime.log_event(
+            task_id=task.id,
+            task_run_id=run.id,
+            event_type="workspace_modified",
+            actor_type=ActorType.SYSTEM,
+            summary=f"Modified {output_file.name}",
+            payload_json={"workspace_id": str(workspace.id), "path": output_file.name},
+        )
+
+        changed_files = self._git(["status", "--short"], cwd=workspace_path).splitlines()
+        changed_files_artifact = ArtifactService(self.db).store_artifact(
+            run_id=run.id,
+            task_id=task.id,
+            artifact_type=ArtifactType.CHANGED_FILES_JSON,
+            name="changed-files.json",
+            content=json.dumps({"files": changed_files}, indent=2),
+            mime_type="application/json",
+            summary="Changed files detected for repository-backed run",
+            project_id=task.project_id,
+            goal_id=task.goal_id,
+            repository_id=repository.id,
+            workspace_id=workspace.id,
+        )
+        self._git(["add", "-A"], cwd=workspace_path)
+        patch_diff = self._git(["diff", "--binary", "--cached"], cwd=workspace_path)
+        diff_artifact = ArtifactService(self.db).store_artifact(
+            run_id=run.id,
+            task_id=task.id,
+            artifact_type=ArtifactType.PATCH_DIFF,
+            name="changes.patch",
+            content=patch_diff,
+            mime_type="text/x-diff",
+            summary="Unified diff for repository-backed run",
+            project_id=task.project_id,
+            goal_id=task.goal_id,
+            repository_id=repository.id,
+            workspace_id=workspace.id,
+        )
+        artifact_ids = [str(changed_files_artifact.id), str(diff_artifact.id)]
+        logger.info(
+            "repository diff artifacts captured",
+            extra={
+                "repository_id": str(repository.id),
+                "workspace_id": str(workspace.id),
+                "run_id": str(run.id),
+                "task_id": str(task.id),
+                "branch_name": branch_name,
+                "base_revision": resolved_base_revision,
+            },
+        )
+        self.runtime.log_event(
+            task_id=task.id,
+            task_run_id=run.id,
+            event_type="diff_generated",
+            actor_type=ActorType.SYSTEM,
+            summary="Changed files and patch diff captured",
+            payload_json={"workspace_id": str(workspace.id), "artifact_ids": artifact_ids},
+        )
+
+        if (run.input_payload or {}).get("commit_changes") and run.execution_profile in {
+            ExecutionProfile.REPO_MODIFY_AND_COMMIT,
+            ExecutionProfile.DELIVERY_PREPARE,
+        }:
+            self._git(["config", "user.email", "shardops@example.local"], cwd=workspace_path)
+            self._git(["config", "user.name", "ShardOps"], cwd=workspace_path)
+            self._git(
+                ["commit", "-m", f"ShardOps run {run.id} for task {task.id}"],
+                cwd=workspace_path,
+            )
+            commit_sha = self._git(["rev-parse", "HEAD"], cwd=workspace_path).strip()
+            commit_artifact = ArtifactService(self.db).store_artifact(
+                run_id=run.id,
+                task_id=task.id,
+                artifact_type=ArtifactType.COMMIT_METADATA_JSON,
+                name="commit-metadata.json",
+                content=json.dumps(
+                    {
+                        "commit_sha": commit_sha,
+                        "branch_name": branch_name,
+                        "repository_id": str(repository.id),
+                    },
+                    indent=2,
+                ),
+                mime_type="application/json",
+                summary="Commit metadata for repository-backed run",
+                project_id=task.project_id,
+                goal_id=task.goal_id,
+                repository_id=repository.id,
+                workspace_id=workspace.id,
+            )
+            artifact_ids.append(str(commit_artifact.id))
+            logger.info(
+                "repository commit created",
+                extra={
+                    "repository_id": str(repository.id),
+                    "workspace_id": str(workspace.id),
+                    "run_id": str(run.id),
+                    "task_id": str(task.id),
+                    "agent_id": str(run.agent_id) if run.agent_id else None,
+                    "branch_name": branch_name,
+                    "base_revision": resolved_base_revision,
+                },
+            )
+            self.runtime.log_event(
+                task_id=task.id,
+                task_run_id=run.id,
+                event_type="commit_created",
+                actor_type=ActorType.SYSTEM,
+                summary=f"Commit created at {commit_sha}",
+                payload_json={"workspace_id": str(workspace.id), "commit_sha": commit_sha},
+            )
+
+        workspace_service.transition_workspace(workspace, WorkspaceStatus.COMPLETED)
+        return {
+            "summary": "Repository-backed task executed successfully",
+            "artifact_ids": artifact_ids,
+        }
+
+    def _get_repository(self, repository_id: str | uuid.UUID) -> Repository:
+        candidate = repository_id if isinstance(repository_id, uuid.UUID) else uuid.UUID(str(repository_id))
+        repository = self.db.get(Repository, candidate)
+        if repository is None:
+            raise NotFoundError(f"Repository {candidate} not found")
+        return repository
+
+    def _workspace_branch_name(self, run: TaskRun) -> str:
+        return f"shardops/run/{run.id}"
+
+    def _git(self, command: list[str], *, cwd: Path | None = None) -> str:
+        completed = subprocess.run(
+            ["git", *command],
+            cwd=str(cwd) if cwd else None,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return completed.stdout
 
     def _task_actor_id(self, task: Task) -> str | None:
         return str(task.assigned_agent_id) if task.assigned_agent_id else None

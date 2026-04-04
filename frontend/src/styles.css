@@ -668,6 +668,18 @@ a {
   color: var(--text);
 }
 
+.code-block {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text);
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 @keyframes pulse {
   from {
     opacity: 0.55;

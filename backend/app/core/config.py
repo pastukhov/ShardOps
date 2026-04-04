@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     execution_max_replans_per_task: int = Field(default=3)
     execution_repeated_failure_threshold: int = Field(default=2)
     execution_timeout_seconds: int = Field(default=900)
+    repository_cache_root: str = Field(default="data/repository-cache")
+    workspace_root: str = Field(default="data/workspaces")
 
     model_config = SettingsConfigDict(
         env_file=".env",

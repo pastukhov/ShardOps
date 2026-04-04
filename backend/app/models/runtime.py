@@ -1,12 +1,19 @@
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
-from app.models.enums import ActorType, StepRunStatus, TaskRunStatus, enum_values
+from app.models.enums import (
+    ActorType,
+    ExecutionProfile,
+    StepRunStatus,
+    TaskRunStatus,
+    enum_values,
+)
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 
@@ -46,6 +53,11 @@ class TaskRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     input_payload: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     exit_summary: Mapped[str | None] = mapped_column(Text)
     error_summary: Mapped[str | None] = mapped_column(Text)
+    execution_profile: Mapped[ExecutionProfile] = mapped_column(
+        Enum(ExecutionProfile, name="execution_profile", values_callable=enum_values),
+        nullable=False,
+        default=ExecutionProfile.READ_ONLY_ANALYSIS,
+    )
 
     task: Mapped["Task"] = relationship("Task", back_populates="runs")
     agent: Mapped["Agent | None"] = relationship("Agent", back_populates="task_runs")
@@ -70,9 +82,24 @@ class TaskRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="run",
         cascade="all, delete-orphan",
     )
+    deliveries: Mapped[list["Delivery"]] = relationship(
+        "Delivery",
+        back_populates="run",
+        cascade="all, delete-orphan",
+        order_by="Delivery.created_at",
+    )
+    workspace: Mapped["Workspace | None"] = relationship(
+        "Workspace",
+        back_populates="run",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
 
 
-from app.models.agent import Agent
+if TYPE_CHECKING:
+    from app.models.agent import Agent
+    from app.models.delivery import Delivery
+    from app.models.workspace import Workspace
 
 
 class StepRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):

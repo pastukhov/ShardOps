@@ -6,10 +6,16 @@ import {
   ApprovalRequest,
   ArtifactListResponse,
   AuditEventListResponse,
+  DeliveryCreateInput,
+  DeliveryListResponse,
+  DeliveryPrepareInput,
+  DeliveryResponse,
+  DeliveryReviewInput,
   DemoExecuteResponse,
   DemoPlanResponse,
   DemoRunResponse,
   DispatchResponse,
+  ExecutionProfileListResponse,
   Goal,
   GoalCreateInput,
   GoalListResponse,
@@ -17,6 +23,11 @@ import {
   PlanResponse,
   Project,
   ProjectListResponse,
+  RepositoryCreateInput,
+  RepositoryCheckResponse,
+  RepositoryListResponse,
+  RepositoryResponse,
+  RepositoryUpdateInput,
   Task,
   TaskContext,
   TaskCreateInput,
@@ -24,6 +35,11 @@ import {
   TaskReviewInput,
   TaskRun,
   TaskRunListResponse,
+  WorkspaceCreateInput,
+  WorkspaceListResponse,
+  WorkspaceResponse,
+  WorkspaceRetainInput,
+  WorkspaceUpdateInput,
 } from "./types";
 
 function buildSearch(params: Record<string, string | number | undefined | null>) {
@@ -61,6 +77,43 @@ export function createProject(payload: {
 
 export function listAgents() {
   return apiRequest<AgentListResponse>("/agents");
+}
+
+export function listRepositories(params?: { projectId?: string; status?: string }) {
+  const suffix = buildSearch({
+    project_id: params?.projectId,
+    status: params?.status,
+  });
+  return apiRequest<RepositoryListResponse>(`/repositories${suffix}`);
+}
+
+export function getRepository(repositoryId: string) {
+  return apiRequest<RepositoryResponse>(`/repositories/${repositoryId}`);
+}
+
+export function createRepository(payload: RepositoryCreateInput) {
+  return apiRequest<RepositoryResponse>("/repositories", {
+    method: "POST",
+    body: JSON.stringify({
+      provider_type: "local",
+      default_branch: "main",
+      auth_mode_metadata: {},
+      ...payload,
+    }),
+  });
+}
+
+export function updateRepository(repositoryId: string, payload: RepositoryUpdateInput) {
+  return apiRequest<RepositoryResponse>(`/repositories/${repositoryId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function checkRepository(repositoryId: string) {
+  return apiRequest<RepositoryCheckResponse>(`/repositories/${repositoryId}/check`, {
+    method: "POST",
+  });
 }
 
 export function getAgent(agentId: string) {
@@ -243,8 +296,121 @@ export function executeRun(runId: string) {
   return apiRequest<TaskRun>(`/runs/${runId}/execute`, { method: "POST" });
 }
 
-export function listArtifacts(params: { taskId?: string; runId?: string }) {
-  const suffix = buildSearch({ task_id: params.taskId, run_id: params.runId });
+export function listWorkspaces(params?: {
+  runId?: string;
+  repositoryId?: string;
+  status?: string;
+}) {
+  const suffix = buildSearch({
+    run_id: params?.runId,
+    repository_id: params?.repositoryId,
+    status: params?.status,
+  });
+  return apiRequest<WorkspaceListResponse>(`/workspaces${suffix}`);
+}
+
+export function getWorkspace(workspaceId: string) {
+  return apiRequest<WorkspaceResponse>(`/workspaces/${workspaceId}`);
+}
+
+export function createWorkspace(payload: WorkspaceCreateInput) {
+  return apiRequest<WorkspaceResponse>("/workspaces", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateWorkspace(workspaceId: string, payload: WorkspaceUpdateInput) {
+  return apiRequest<WorkspaceResponse>(`/workspaces/${workspaceId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function retainWorkspace(workspaceId: string, payload?: WorkspaceRetainInput) {
+  return apiRequest<WorkspaceResponse>(`/workspaces/${workspaceId}/retain`, {
+    method: "POST",
+    body: JSON.stringify(payload ?? { retention_policy: "retain" }),
+  });
+}
+
+export function cleanupWorkspace(workspaceId: string) {
+  return apiRequest<WorkspaceResponse>(`/workspaces/${workspaceId}/cleanup`, {
+    method: "POST",
+  });
+}
+
+export function listDeliveries(params?: {
+  runId?: string;
+  repositoryId?: string;
+  status?: string;
+}) {
+  const suffix = buildSearch({
+    run_id: params?.runId,
+    repository_id: params?.repositoryId,
+    status: params?.status,
+  });
+  return apiRequest<DeliveryListResponse>(`/deliveries${suffix}`);
+}
+
+export function getDelivery(deliveryId: string) {
+  return apiRequest<DeliveryResponse>(`/deliveries/${deliveryId}`);
+}
+
+export function prepareDelivery(payload: DeliveryCreateInput | DeliveryPrepareInput) {
+  return apiRequest<DeliveryResponse>("/deliveries", {
+    method: "POST",
+    body: JSON.stringify({
+      delivery_type: "branch_only",
+      changed_files_summary: {},
+      ...payload,
+    }),
+  });
+}
+
+export function reviewDelivery(deliveryId: string, payload?: DeliveryReviewInput) {
+  return apiRequest<DeliveryResponse>(`/deliveries/${deliveryId}/review`, {
+    method: "POST",
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
+export function approveDelivery(deliveryId: string, payload?: DeliveryReviewInput) {
+  return apiRequest<DeliveryResponse>(`/deliveries/${deliveryId}/approve`, {
+    method: "POST",
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
+export function rejectDelivery(deliveryId: string, payload?: DeliveryReviewInput) {
+  return apiRequest<DeliveryResponse>(`/deliveries/${deliveryId}/reject`, {
+    method: "POST",
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
+export function listExecutionProfiles() {
+  return apiRequest<ExecutionProfileListResponse>("/execution-profiles");
+}
+
+export function listArtifacts(params: {
+  taskId?: string;
+  runId?: string;
+  projectId?: string;
+  goalId?: string;
+  repositoryId?: string;
+  workspaceId?: string;
+  deliveryId?: string;
+} = {}) {
+  const suffix = buildSearch({
+    task_id: params.taskId,
+    run_id: params.runId,
+    project_id: params.projectId,
+    goal_id: params.goalId,
+    repository_id: params.repositoryId,
+    workspace_id: params.workspaceId,
+    delivery_id: params.deliveryId,
+  });
   return apiRequest<ArtifactListResponse>(`/artifacts${suffix}`);
 }
 

@@ -18,8 +18,13 @@ class ArtifactCreate(BaseModel):
 
 
 class ArtifactResponse(TimestampedResponse):
+    project_id: uuid.UUID | None = None
+    goal_id: uuid.UUID | None = None
     task_id: uuid.UUID
     run_id: uuid.UUID | None = None
+    repository_id: uuid.UUID | None = None
+    workspace_id: uuid.UUID | None = None
+    delivery_id: uuid.UUID | None = None
     artifact_type: ArtifactType
     name: str
     uri: str | None = None

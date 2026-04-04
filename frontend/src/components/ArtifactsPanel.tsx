@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { getArtifactContent } from "../lib/api/endpoints";
 import { useArtifacts } from "../lib/hooks/useControlPlane";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, titleCase } from "../lib/format";
 import { Language } from "../lib/i18n";
 import { StatePanel } from "./StatePanel";
 
@@ -79,9 +79,16 @@ export function ArtifactsPanel({
               <div>
                 <strong>{artifact.name}</strong>
                 <p className="microcopy">
-                  {artifact.artifact_type} · {artifact.size ?? "?"} bytes ·{" "}
+                  {titleCase(artifact.artifact_type)} · {artifact.size ?? "?"} bytes ·{" "}
                   {formatDateTime(artifact.created_at, language, "No signal")}
                 </p>
+                {artifact.workspace_id || artifact.delivery_id ? (
+                  <p className="microcopy">
+                    {artifact.workspace_id ? `Workspace ${artifact.workspace_id}` : ""}
+                    {artifact.workspace_id && artifact.delivery_id ? " · " : ""}
+                    {artifact.delivery_id ? `Delivery ${artifact.delivery_id}` : ""}
+                  </p>
+                ) : null}
               </div>
               <div className="split-actions">
                 <button
