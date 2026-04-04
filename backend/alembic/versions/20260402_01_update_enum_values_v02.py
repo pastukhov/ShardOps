@@ -15,7 +15,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision = "20260402_01"
-down_revision = "20260313_0002_post_mvp_runtime"
+down_revision = "20260313_0002"
 branch_labels = None
 depends_on = None
 
@@ -71,13 +71,20 @@ ARTIFACT_TYPE_V02 = postgresql.ENUM(
     "generated_file",
     name="artifact_type_v02",
 )
-AGENT_STATUS = postgresql.ENUM("online", "offline", "busy", name="agent_status")
+AGENT_STATUS = postgresql.ENUM(
+    "online",
+    "offline",
+    "busy",
+    name="agent_status",
+    create_type=False,
+)
 AGENT_TYPE = postgresql.ENUM(
     "planner",
     "executor",
     "reviewer",
     "generalist",
     name="agent_type",
+    create_type=False,
 )
 
 

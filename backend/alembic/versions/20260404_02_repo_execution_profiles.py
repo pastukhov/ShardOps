@@ -24,6 +24,7 @@ EXECUTION_PROFILE = postgresql.ENUM(
     "repo_modify_and_commit",
     "delivery_prepare",
     name="execution_profile",
+    create_type=False,
 )
 
 

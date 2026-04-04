@@ -24,6 +24,7 @@ REPOSITORY_STATUS = postgresql.ENUM(
     "error",
     "archived",
     name="repository_status",
+    create_type=False,
 )
 WORKSPACE_STATUS = postgresql.ENUM(
     "pending",
@@ -33,12 +34,14 @@ WORKSPACE_STATUS = postgresql.ENUM(
     "cleanup_pending",
     "cleaned",
     name="workspace_status",
+    create_type=False,
 )
 WORKSPACE_RETENTION_POLICY = postgresql.ENUM(
     "delete_on_completion",
     "retain_until_cleanup",
     "retain",
     name="workspace_retention_policy",
+    create_type=False,
 )
 WORKSPACE_CLEANUP_STATE = postgresql.ENUM(
     "none",
@@ -47,6 +50,7 @@ WORKSPACE_CLEANUP_STATE = postgresql.ENUM(
     "completed",
     "failed",
     name="workspace_cleanup_state",
+    create_type=False,
 )
 
 

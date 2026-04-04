@@ -24,6 +24,7 @@ DELIVERY_TYPE = postgresql.ENUM(
     "pr_ready",
     "mr_ready",
     name="delivery_type",
+    create_type=False,
 )
 DELIVERY_STATUS = postgresql.ENUM(
     "pending",
@@ -32,6 +33,7 @@ DELIVERY_STATUS = postgresql.ENUM(
     "approved",
     "rejected",
     name="delivery_status",
+    create_type=False,
 )
 
 
