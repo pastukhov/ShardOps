@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.enums import TaskStatus
+from app.models.enums import GoalStatus, TaskStatus
 from app.models.approval_request import ApprovalRequest
 from app.models.artifact import Artifact
 from app.models.execution_log import ExecutionLog
@@ -46,6 +46,8 @@ class TaskRepository:
         self,
         *,
         goal_id: uuid.UUID | None,
+        project_id: uuid.UUID | None = None,
+        agent_id: uuid.UUID | None = None,
         status: str | None,
         parent_task_id: uuid.UUID | None,
         limit: int,
@@ -56,6 +58,12 @@ class TaskRepository:
         if goal_id:
             stmt = stmt.where(Task.goal_id == goal_id)
             count_stmt = count_stmt.where(Task.goal_id == goal_id)
+        if project_id:
+            stmt = stmt.where(Task.project_id == project_id)
+            count_stmt = count_stmt.where(Task.project_id == project_id)
+        if agent_id:
+            stmt = stmt.where(Task.assigned_agent_id == agent_id)
+            count_stmt = count_stmt.where(Task.assigned_agent_id == agent_id)
         if status:
             stmt = stmt.where(Task.status == status)
             count_stmt = count_stmt.where(Task.status == status)
@@ -71,8 +79,8 @@ class TaskRepository:
         stmt = (
             select(Task)
             .join(Goal, Goal.id == Task.goal_id)
-            .where(Goal.status == "active")
-            .where(Task.status.in_([TaskStatus.TODO, TaskStatus.PLANNED]))
+            .where(Goal.status == GoalStatus.ACTIVE)
+            .where(Task.status.in_([TaskStatus.READY, TaskStatus.PLANNED]))
             .where(Task.needs_approval.is_(False))
             .where(or_(Task.lease_until.is_(None), Task.lease_until <= now))
             .order_by(Task.priority.desc(), Task.created_at.asc())
@@ -87,7 +95,7 @@ class TaskRepository:
             ).all()
             if not dependencies:
                 if task.status == TaskStatus.PLANNED:
-                    task.status = TaskStatus.TODO
+                    task.status = TaskStatus.READY
                 return task
             dep_ids = [dep.depends_on_task_id for dep in dependencies]
             done_count = self.db.scalar(
@@ -98,7 +106,7 @@ class TaskRepository:
             )
             if done_count == len(dep_ids):
                 if task.status == TaskStatus.PLANNED:
-                    task.status = TaskStatus.TODO
+                    task.status = TaskStatus.READY
                 return task
         return None
 

@@ -6,6 +6,9 @@ export function AppShell() {
   const { language, setLanguage, t } = useI18n();
   const navItems = [
     { to: "/", label: t("nav.goals"), end: true },
+    { to: "/tasks", label: t("nav.tasks") },
+    { to: "/agents", label: t("nav.agents") },
+    { to: "/repositories", label: t("nav.repositories") },
     { to: "/approvals", label: t("nav.approvals") },
   ];
 

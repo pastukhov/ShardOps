@@ -5,8 +5,12 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db_session
 from app.schemas.task import (
+    TaskDecision,
     SubtaskCreate,
     TaskListResponse,
+    TaskPlanSnapshotUpdate,
+    TaskRejectRequest,
+    TaskReviewUpdate,
     TaskResponse,
     TaskUpdate,
     TopLevelTaskCreate,
@@ -20,6 +24,8 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 @router.get("", response_model=TaskListResponse)
 def list_tasks(
     goal_id: uuid.UUID | None = Query(default=None),
+    project_id: uuid.UUID | None = Query(default=None),
+    agent_id: uuid.UUID | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
     parent_task_id: uuid.UUID | None = Query(default=None),
     limit: int = Query(default=100, le=200),
@@ -28,6 +34,8 @@ def list_tasks(
 ) -> TaskListResponse:
     items, total = TaskService(db).list_tasks(
         goal_id=goal_id,
+        project_id=project_id,
+        agent_id=agent_id,
         status=status_filter,
         parent_task_id=parent_task_id,
         limit=limit,
@@ -66,6 +74,42 @@ def retry_task(task_id: uuid.UUID, db: Session = Depends(get_db_session)) -> Tas
 @router.post("/{task_id}/cancel", response_model=TaskResponse)
 def cancel_task(task_id: uuid.UUID, db: Session = Depends(get_db_session)) -> TaskResponse:
     return TaskService(db).cancel_task(task_id)
+
+
+@router.post("/{task_id}/approve", response_model=TaskResponse)
+def approve_task(
+    task_id: uuid.UUID,
+    payload: TaskDecision,
+    db: Session = Depends(get_db_session),
+) -> TaskResponse:
+    return TaskService(db).approve_task(task_id, payload.note)
+
+
+@router.post("/{task_id}/reject", response_model=TaskResponse)
+def reject_task(
+    task_id: uuid.UUID,
+    payload: TaskRejectRequest,
+    db: Session = Depends(get_db_session),
+) -> TaskResponse:
+    return TaskService(db).reject_task(task_id, payload.reason)
+
+
+@router.post("/{task_id}/review", response_model=TaskResponse)
+def review_task(
+    task_id: uuid.UUID,
+    payload: TaskReviewUpdate,
+    db: Session = Depends(get_db_session),
+) -> TaskResponse:
+    return TaskService(db).review_task(task_id, payload)
+
+
+@router.post("/{task_id}/plan-snapshot", response_model=TaskResponse)
+def update_plan_snapshot(
+    task_id: uuid.UUID,
+    payload: TaskPlanSnapshotUpdate,
+    db: Session = Depends(get_db_session),
+) -> TaskResponse:
+    return TaskService(db).update_plan_snapshot(task_id, payload)
 
 
 @router.post(

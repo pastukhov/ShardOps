@@ -4,8 +4,16 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db_session
-from app.schemas.goal import GoalCreate, GoalListResponse, GoalResponse, GoalStatusResponse
+from app.schemas.goal import (
+    GoalCreate,
+    GoalListResponse,
+    GoalResponse,
+    GoalStatusResponse,
+    PlanRequest,
+    PlanResponse,
+)
 from app.services.goal_service import GoalService
+from app.services.planner_service import PlannerService
 
 
 router = APIRouter(prefix="/goals", tags=["goals"])
@@ -48,3 +56,13 @@ def resume_goal(goal_id: uuid.UUID, db: Session = Depends(get_db_session)) -> Go
 def cancel_goal(goal_id: uuid.UUID, db: Session = Depends(get_db_session)) -> GoalStatusResponse:
     goal = GoalService(db).cancel_goal(goal_id)
     return GoalStatusResponse(id=goal.id, status=goal.status)
+
+
+@router.post("/{goal_id}/plan", response_model=PlanResponse)
+def plan_goal(
+    goal_id: uuid.UUID,
+    payload: PlanRequest,
+    db: Session = Depends(get_db_session),
+) -> PlanResponse:
+    tasks = PlannerService(db).plan_goal(goal_id, [item.model_dump() for item in payload.tasks])
+    return PlanResponse(tasks=tasks)

@@ -14,7 +14,7 @@ def preferred_language(header_value: str | None) -> str:
 
 def translate_error_message(message: str, language: str) -> str:
     if language != "ru":
-      return message
+        return message
 
     translators: list[tuple[re.Pattern[str], MessageBuilder]] = [
         (re.compile(r"^Goal ([0-9a-f-]+) not found$"), lambda m, _: f"Цель {m.group(1)} не найдена"),
@@ -28,7 +28,7 @@ def translate_error_message(message: str, language: str) -> str:
             lambda m, _: f"Неподдерживаемый переход задачи: {m.group(1)} -> {m.group(2)}",
         ),
         (
-            re.compile(r"^Task in status ([a-z_]+) cannot be canceled$"),
+            re.compile(r"^Task in status ([a-z_]+) cannot be cancelled$"),
             lambda m, _: f"Задачу в статусе {m.group(1)} нельзя отменить",
         ),
         (
@@ -48,8 +48,36 @@ def translate_error_message(message: str, language: str) -> str:
             lambda _m, _lang: "Повторно запустить можно только упавшие или заблокированные задачи",
         ),
         (
-            re.compile(r"^Only in-progress tasks can be completed$"),
-            lambda _m, _lang: "Завершить можно только задачу в статусе in_progress",
+            re.compile(r"^Only running tasks can be completed$"),
+            lambda _m, _lang: "Завершить можно только задачу в статусе running",
+        ),
+        (
+            re.compile(r"^Only ready or running tasks can be paused$"),
+            lambda _m, _lang: "На паузу можно поставить только задачи в статусе ready или running",
+        ),
+        (
+            re.compile(r"^Only blocked or failed tasks can be resumed$"),
+            lambda _m, _lang: "Возобновить можно только задачи в статусе blocked или failed",
+        ),
+        (
+            re.compile(r"^Only active tasks can be replanned$"),
+            lambda _m, _lang: "Перепланировать можно только активные задачи",
+        ),
+        (
+            re.compile(r"^Retry limit reached; human intervention required$"),
+            lambda _m, _lang: "Достигнут лимит повторов, требуется вмешательство человека",
+        ),
+        (
+            re.compile(r"^Execution timeout reached; human intervention required$"),
+            lambda _m, _lang: "Достигнут таймаут выполнения, требуется вмешательство человека",
+        ),
+        (
+            re.compile(r"^Max replans reached for task$"),
+            lambda _m, _lang: "Для задачи достигнут лимит перепланирований",
+        ),
+        (
+            re.compile(r"^Max step count reached for task run$"),
+            lambda _m, _lang: "Для запуска задачи достигнут лимит шагов",
         ),
         (
             re.compile(r"^Approval request already resolved$"),

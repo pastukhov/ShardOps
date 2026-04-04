@@ -28,9 +28,10 @@ import { useI18n } from "../lib/i18n";
 import { formatDateTime, formatRelativePercent } from "../lib/format";
 
 const boardStatuses: TaskStatus[] = [
-  "todo",
-  "planned",
-  "in_progress",
+  "draft",
+  "ready",
+  "running",
+  "review",
   "blocked",
   "done",
   "failed",
